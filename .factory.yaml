@@ -1,6 +1,9 @@
 verify:
   - python3 tools/lint.py
   - python3 -m unittest discover -s tests
+checks:
+  - name: 요약 안 된 원본
+    run: python3 tools/lint.py --uncited
 protected_paths:
   - norms/
   - tools/

@@ -1,14 +1,16 @@
 #!/usr/bin/env python3
 """위키 구조 검사. 글의 내용이 맞는지는 보지 않고, 기계로 확인되는 규칙만 본다.
 
-사용: python3 tools/lint.py [--root 폴더] [--add-raw]
+사용: python3 tools/lint.py [--root 폴더] [--add-raw | --uncited | --collect-runs 폴더]
 문제가 있으면 `경로: 사유`를 한 줄씩 적고 1로 끝난다.
 """
 from __future__ import annotations
 
 import argparse
+import datetime
 import hashlib
 import re
+import shutil
 import sys
 from pathlib import Path
 
@@ -108,6 +110,37 @@ def add_raw(root: Path) -> list[str]:
     return new
 
 
+def collect_runs(root: Path, runs: Path, today: str) -> list[str]:
+    """software-factory가 남긴 실행 기록 중 아직 원본에 없는 내용을 원본으로 들여와 등록한다.
+
+    기록 파일은 실행할 때마다 뒤에 덧붙으므로, 내용이 달라졌으면 그날 날짜의 새 원본이 된다.
+    """
+    known = set(read_manifest(root).values())
+    for src in sorted(runs.glob("*.md")):
+        if sha256(src) in known:
+            continue
+        dst = root / "raw" / f"{today}-실행-{src.stem}.md"
+        n = 2
+        while dst.exists():
+            dst = root / "raw" / f"{today}-실행-{src.stem}-{n}.md"
+            n += 1
+        shutil.copyfile(src, dst)
+    return add_raw(root)
+
+
+def uncited(root: Path) -> list[str]:
+    """어느 페이지의 sources에도 없는 원본. 아직 요약되지 않은 것이다."""
+    cited: set[str] = set()
+    for d in PAGE_DIRS:
+        for path in sorted((root / d).glob("*.md")):
+            try:
+                meta, _ = parse_page(path.read_text(encoding="utf-8"))
+            except FrontmatterError:
+                continue  # 머리말 문제는 check가 알린다
+            cited.update(meta.get("sources", []))
+    return [name for name in raw_files(root) if name not in cited]
+
+
 def check(root: Path) -> list[str]:
     problems: list[str] = []
     pages: dict[str, str] = {}   # 제목 -> 경로
@@ -127,7 +160,8 @@ def check(root: Path) -> list[str]:
         folder = root / kind
         if not folder.is_dir():
             continue
-        for path in sorted(folder.rglob("*.md")):
+        # 바로 아래 파일만 페이지다. norms/runs/에는 software-factory의 실행 기록이 쌓인다.
+        for path in sorted(folder.glob("*.md")):
             rel = path.relative_to(root).as_posix()
             if rel == INDEX:
                 continue
@@ -187,11 +221,21 @@ def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(description="위키 구조 검사")
     parser.add_argument("--root", type=Path, default=Path(__file__).resolve().parent.parent)
     parser.add_argument("--add-raw", action="store_true", help="목록에 없는 원본을 등록한다")
+    parser.add_argument("--uncited", action="store_true", help="어느 페이지도 근거로 삼지 않은 원본이 있으면 적고 1로 끝난다")
+    parser.add_argument("--collect-runs", type=Path, metavar="폴더", help="software-factory의 실행 기록 폴더에서 새 기록을 원본으로 들여온다")
     args = parser.parse_args(argv)
-    if args.add_raw:
-        for name in add_raw(args.root):
+    if args.add_raw or args.collect_runs:
+        new = add_raw(args.root)
+        if args.collect_runs:
+            new += collect_runs(args.root, args.collect_runs, datetime.date.today().isoformat())
+        for name in new:
             print(f"등록: {name}")
         return 0
+    if args.uncited:
+        missing = uncited(args.root)
+        for name in missing:
+            print(f"{name}: 이 원본을 근거로 삼은 페이지가 없습니다")
+        return 1 if missing else 0
     problems = check(args.root)
     for line in problems:
         print(line)

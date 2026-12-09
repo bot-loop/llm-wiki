@@ -17,5 +17,8 @@ python3 -m unittest discover -s tests    # 검사기 테스트
 ## software-factory와 잇기
 
 - 문맥으로 쓰기: software-factory의 `factory.yaml`에 `memory: {dir: <이 저장소>/norms, max_bytes: 8000}`. 일감 글에 규범 페이지의 제목이 나오면 그 페이지가 구현 지시에 자료로 들어간다. 관찰이 아니라 규범만 넣는 이유는, 사람이 고른 짧은 글일 때만 도움이 된다는 조사 결과 때문이다.
-- software-factory가 남기는 실행 기록은 `norms/runs/`에 쌓이고 git에는 넣지 않는다. 이 기록을 원본으로 받아 관찰 페이지를 고치는 일은 아직 손으로 한다.
-- 이 저장소도 software-factory의 대상이 될 수 있다(`.factory.yaml`). 그때 `norms/`, `tools/`, `tests/`, `raw/MANIFEST`, `AGENTS.md`는 보호 경로라서 에이전트가 바꾸면 멈춘다. 규범으로 올리는 일과 검사 기준을 바꾸는 일은 사람이 한다.
+- software-factory가 남기는 실행 기록은 `norms/runs/`에 쌓이고 git에는 넣지 않는다. 이 기록을 위키로 되돌리는 순서는 이렇다.
+  1. 사람이 `python3 tools/lint.py --collect-runs norms/runs`로 새 기록을 `raw/`에 들여와 등록하고 커밋한다. 이미 들여온 내용은 다시 들어오지 않는다. 기록에 비밀값이 찍혀 있지 않은지는 이때 사람이 본다.
+  2. `factory scout`가 점검 `python3 tools/lint.py --uncited`를 돌린다. 어느 페이지도 근거로 삼지 않은 원본이 있으면 `draft` 일감이 생긴다.
+  3. 사람이 그 일감을 `ready`로 올리면 에이전트가 관찰 페이지를 쓰고 검토 요청을 올린다. 병합은 사람이 한다.
+- 이 저장소도 software-factory의 대상이 될 수 있다(`.factory.yaml`). 그때 `norms/`, `tools/`, `tests/`, `raw/MANIFEST`, `AGENTS.md`, `CLAUDE.md`는 보호 경로라서 에이전트가 바꾸면 멈춘다. 규범으로 올리는 일과 검사 기준을 바꾸는 일은 사람이 한다.

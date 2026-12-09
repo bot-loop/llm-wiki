@@ -32,6 +32,24 @@ class LintTest(unittest.TestCase):
         found = self.problems()
         self.assertTrue(any(part in p for p in found), f"{part!r}가 없음: {found}")
 
+    def test_uncited_lists_raw_without_a_page(self):
+        self.assertEqual(lint.uncited(self.root), [])
+        self.write("raw/b.md", "새 원본")
+        lint.add_raw(self.root)
+        self.assertEqual(lint.uncited(self.root), ["raw/b.md"])
+        self.assertEqual(lint.main(["--root", str(self.root), "--uncited"]), 1)
+
+    def test_collect_runs_brings_in_only_new_content(self):
+        runs = self.root / "norms" / "runs"
+        runs.mkdir()
+        (runs / "T-1.md").write_text("### 첫 실행\n", encoding="utf-8")
+        self.assertEqual(lint.collect_runs(self.root, runs, "2026-12-09"), ["raw/2026-12-09-실행-T-1.md"])
+        self.assertEqual(lint.collect_runs(self.root, runs, "2026-12-09"), [])
+        (runs / "T-1.md").write_text("### 첫 실행\n### 둘째 실행\n", encoding="utf-8")
+        self.assertEqual(lint.collect_runs(self.root, runs, "2026-12-09"), ["raw/2026-12-09-실행-T-1-2.md"])
+        self.assertEqual(self.problems(), [])
+        self.assertEqual((self.root / "raw" / "2026-12-09-실행-T-1.md").read_text(encoding="utf-8"), "### 첫 실행\n")
+
     def test_clean_wiki_passes(self):
         self.assertEqual(self.problems(), [])
 
