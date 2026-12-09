@@ -98,6 +98,22 @@ class LintTest(unittest.TestCase):
         self.write("norms/규칙.md", NORM.format(title="규칙", sources="wiki/가.md", body="줄\n" * 81))
         self.assertProblem("norms/규칙.md: 본문이 81줄")
 
+    def test_superseded_page(self):
+        old = "---\ntitle: 옛\nsources: [raw/a.md]\nupdated: 2026-12-08\nsuperseded_by: {by}\n---\n본문\n"
+        self.write("wiki/옛.md", old.format(by="가"))
+        self.write("wiki/index.md", "# 목차\n- [[가]]\n- [[옛]]\n")
+        self.assertEqual(self.problems(), [])
+        # 대신하는 페이지가 옛 페이지를 가리키는 것은 괜찮고, 다른 유효한 페이지가 가리키면 문제다.
+        self.write("wiki/가.md", PAGE.format(title="가", sources="raw/a.md", body="경위는 [[옛]]"))
+        self.assertEqual(self.problems(), [])
+        self.write("wiki/나.md", PAGE.format(title="나", sources="raw/a.md", body="근거는 [[옛]]"))
+        self.write("wiki/index.md", "# 목차\n- [[가]]\n- [[옛]]\n- [[나]]\n")
+        self.assertProblem("wiki/나.md: [[옛]]은 대체된 페이지입니다. [[가]]을 가리키세요")
+        self.write("wiki/옛.md", old.format(by="없는 페이지"))
+        self.assertProblem("superseded_by('없는 페이지')에 해당하는 다른 페이지가 없습니다")
+        self.write("wiki/옛.md", old.format(by="옛"))
+        self.assertProblem("superseded_by('옛')에 해당하는 다른 페이지가 없습니다")
+
     def test_duplicate_title_across_folders(self):
         self.write("norms/가.md", NORM.format(title="가", sources="raw/a.md", body="본문"))
         self.assertProblem("제목이 wiki/가.md와 겹칩니다")

@@ -20,6 +20,8 @@ MANIFEST = "raw/MANIFEST"
 RAW_EXEMPT = {"MANIFEST", "README.md"}
 MAX_LINES = {"wiki": 200, "norms": 80}
 REQUIRED = {"wiki": {"title", "sources", "updated"}, "norms": {"title", "sources", "updated", "approved_by", "approved_on"}}
+# 다른 페이지가 이 페이지를 대신하게 됐을 때 적는다. 값은 대신하는 페이지의 제목이다.
+OPTIONAL = {"superseded_by"}
 LIST_KEYS = {"sources"}
 DATE_KEYS = {"updated", "approved_on"}
 SOURCE_PREFIX = {"wiki": ("raw/",), "norms": ("raw/", "wiki/")}
@@ -145,6 +147,7 @@ def check(root: Path) -> list[str]:
     problems: list[str] = []
     pages: dict[str, str] = {}   # 제목 -> 경로
     bodies: dict[str, str] = {}  # 경로 -> 본문
+    replaced: dict[str, str] = {}  # 대체된 페이지의 제목 -> 대신하는 페이지의 제목
 
     manifest = read_manifest(root)
     on_disk = set(raw_files(root))
@@ -173,7 +176,7 @@ def check(root: Path) -> list[str]:
             bodies[rel] = body
             for key in sorted(REQUIRED[kind] - meta.keys()):
                 problems.append(f"{rel}: frontmatter에 {key}가 없습니다")
-            for key in sorted(meta.keys() - REQUIRED[kind]):
+            for key in sorted(meta.keys() - REQUIRED[kind] - OPTIONAL):
                 problems.append(f"{rel}: frontmatter의 {key}는 모르는 항목입니다")
             for key in sorted(DATE_KEYS & meta.keys()):
                 if not DATE.match(meta[key]):
@@ -187,6 +190,8 @@ def check(root: Path) -> list[str]:
                 problems.append(f"{rel}: 제목이 {pages[title]}와 겹칩니다")
             else:
                 pages[title] = rel
+                if "superseded_by" in meta:
+                    replaced[title] = meta["superseded_by"]
             sources = meta.get("sources", [])
             if "sources" in meta and not sources:
                 problems.append(f"{rel}: sources가 비어 있습니다. 근거 없는 페이지는 두지 않습니다")
@@ -199,10 +204,22 @@ def check(root: Path) -> list[str]:
             if lines > MAX_LINES[kind]:
                 problems.append(f"{rel}: 본문이 {lines}줄입니다 (상한 {MAX_LINES[kind]}줄). 나누거나 줄이세요")
 
+    for title, by in sorted(replaced.items()):
+        if by == title or by not in pages:
+            problems.append(f"{pages[title]}: superseded_by({by!r})에 해당하는 다른 페이지가 없습니다")
+        elif by in replaced:
+            problems.append(f"{pages[title]}: superseded_by가 가리키는 [[{by}]]도 대체된 페이지입니다. 지금 유효한 페이지를 적으세요")
+
+    by_path = {rel: title for title, rel in pages.items()}
     for rel, body in bodies.items():
+        me = by_path.get(rel)
         for name in links(body):
             if name not in pages:
                 problems.append(f"{rel}: [[{name}]]에 해당하는 페이지가 없습니다")
+            # 대체된 페이지를 유효한 페이지가 근거처럼 가리키면 낡은 내용이 계속 읽힌다.
+            # 대신하는 페이지가 옛 페이지를 가리키는 것(경위 설명)은 둔다.
+            elif name in replaced and me not in replaced and replaced[name] != me:
+                problems.append(f"{rel}: [[{name}]]은 대체된 페이지입니다. [[{replaced[name]}]]을 가리키세요")
 
     index = root / INDEX
     if not index.is_file():
