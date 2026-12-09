@@ -48,7 +48,13 @@ class LintTest(unittest.TestCase):
         (runs / "T-1.md").write_text("### 첫 실행\n### 둘째 실행\n", encoding="utf-8")
         self.assertEqual(lint.collect_runs(self.root, runs, "2026-12-09"), ["raw/2026-12-09-실행-T-1-2.md"])
         self.assertEqual(self.problems(), [])
+        # 앞서 들여온 원본은 그대로이고, 새 원본에는 덧붙은 기록만 들어간다.
         self.assertEqual((self.root / "raw" / "2026-12-09-실행-T-1.md").read_text(encoding="utf-8"), "### 첫 실행\n")
+        self.assertEqual((self.root / "raw" / "2026-12-09-실행-T-1-2.md").read_text(encoding="utf-8"), "### 둘째 실행\n")
+        # 다른 일감의 기록 파일은 처음 들여올 때 전체가 들어간다.
+        (runs / "T-2.md").write_text("### 첫 실행\n\n- 일감: T-2\n\n### 둘째 실행\n", encoding="utf-8")
+        self.assertEqual(lint.collect_runs(self.root, runs, "2026-12-10"), ["raw/2026-12-10-실행-T-2.md"])
+        self.assertEqual((self.root / "raw" / "2026-12-10-실행-T-2.md").read_text(encoding="utf-8"), "### 첫 실행\n\n- 일감: T-2\n\n### 둘째 실행\n")
 
     def test_clean_wiki_passes(self):
         self.assertEqual(self.problems(), [])

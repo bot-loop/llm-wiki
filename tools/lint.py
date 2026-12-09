@@ -10,7 +10,6 @@ import argparse
 import datetime
 import hashlib
 import re
-import shutil
 import sys
 from pathlib import Path
 
@@ -35,6 +34,9 @@ LINK = re.compile(r"\[\[([^\]|#]+)")
 DATE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 RAW_NAME = re.compile(r"^raw/\d{4}-\d{2}-\d{2}-[^/]+\.md$")
 FENCE = re.compile(r"^(```|~~~)")
+# software-factory는 실행 기록 하나를 `### 때 결과` 줄로 시작한다 (internal/localmd/memory.go의 Record).
+RECORD = re.compile(r"^(?=### )", re.M)
+RUN_RAW = "-실행-"
 WORD = "A-Za-z0-9_"
 
 
@@ -172,20 +174,29 @@ def add_raw(root: Path) -> list[str]:
 
 
 def collect_runs(root: Path, runs: Path, today: str) -> list[str]:
-    """software-factory가 남긴 실행 기록 중 아직 원본에 없는 내용을 원본으로 들여와 등록한다.
+    """software-factory가 남긴 실행 기록 중 아직 원본에 없는 기록을 원본으로 들여와 등록한다.
 
-    기록 파일은 실행할 때마다 뒤에 덧붙으므로, 내용이 달라졌으면 그날 날짜의 새 원본이 된다.
+    기록 파일은 실행할 때마다 뒤에 덧붙으므로, 앞서 들여온 기록을 뺀 나머지가 그날 날짜의 새 원본이 된다.
     """
-    known = set(read_manifest(root).values())
+    registered = read_manifest(root)
     for src in sorted(runs.glob("*.md")):
-        if sha256(src) in known:
+        # 같은 기록 파일에서 들여온 원본. 같은 날 다시 들여온 것은 이름 끝에 -2, -3이 붙는다.
+        earlier = re.compile(rf"raw/\d{{4}}-\d{{2}}-\d{{2}}{RUN_RAW}{re.escape(src.stem)}(-\d+)?\.md")
+        seen = {
+            record.strip()
+            for name in registered
+            if earlier.fullmatch(name) and (root / name).is_file()  # 지워진 원본은 check가 알린다
+            for record in RECORD.split((root / name).read_text(encoding="utf-8"))
+        }
+        new = [record for record in RECORD.split(src.read_text(encoding="utf-8")) if record.strip() and record.strip() not in seen]
+        if not new:
             continue
-        dst = root / "raw" / f"{today}-실행-{src.stem}.md"
+        dst = root / "raw" / f"{today}{RUN_RAW}{src.stem}.md"
         n = 2
         while dst.exists():
-            dst = root / "raw" / f"{today}-실행-{src.stem}-{n}.md"
+            dst = root / "raw" / f"{today}{RUN_RAW}{src.stem}-{n}.md"
             n += 1
-        shutil.copyfile(src, dst)
+        dst.write_text("".join(new), encoding="utf-8")
     return add_raw(root)
 
 
