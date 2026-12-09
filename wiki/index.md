@@ -2,6 +2,7 @@
 
 ## 관찰
 
+- [[레포 이름]] — devloop·devwiki가 software-factory·llm-wiki로 바뀐 것과 옛 이름 대응
 - [[devloop 격리 실행]] — Docker 격리로 끝까지 돌려 확인한 것과 겪은 문제
 - [[devloop 재작업과 점검]] — 허용 목록, 수정 요청 재작업, 점검을 돌려 확인한 것
 - [[devloop 코드 리뷰]] — 다른 에이전트의 리뷰에서 나온 결함과 수정 뒤 확인
