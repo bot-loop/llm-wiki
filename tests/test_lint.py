@@ -115,6 +115,44 @@ class LintTest(unittest.TestCase):
         for part in ("title('나')이 파일 이름('가')과 다릅니다", "updated는 YYYY-MM-DD", "extra는 모르는 항목"):
             self.assertProblem(part)
 
+    def test_frontmatter_reads_the_same_as_yaml(self):
+        # software-factory는 머리말을 YAML로 읽는다. YAML이 오류를 내거나 다른 값으로 읽는 모양은 받지 않는다.
+        head = "---\ntitle: 가\nsources: [raw/2026-12-08-a.md]\nupdated: 2026-12-08\n"
+        for line, part in (
+            ("superseded_by: @나", "superseded_by에 적은 '@나': 첫 글자가 YAML 기호(@)입니다"),
+            ('superseded_by: "나"', '첫 글자가 YAML 기호(")입니다'),
+            ("superseded_by: #2 나", "첫 글자가 YAML 기호(#)입니다"),
+            ("superseded_by: [초안] 나", "첫 글자가 YAML 기호([)입니다"),
+            ("superseded_by: - 나", "YAML이 목록이나 키로 읽습니다"),
+            ("superseded_by: 나: 다", "YAML이 키로 읽습니다"),
+            ("superseded_by: 나:", "YAML이 키로 읽습니다"),
+            ("superseded_by: 나 #2", "YAML이 주석으로 읽습니다"),
+            ("superseded_by: null", "YAML이 빈 값으로 읽습니다"),
+            ("superseded_by:나", "줄 앞 공백 없이 `키: 값`으로 적으세요"),
+            ("  superseded_by: 나", "줄 앞 공백 없이 `키: 값`으로 적으세요"),
+            ("superseded_by:\t나", "탭이나 보이지 않는 글자가 있습니다"),
+            ("old_terms: [a,, b]", "old_terms의 목록에 빈 항목이 있습니다"),
+            ("old_terms: [a[1]]", "YAML이 목록의 구조로 읽습니다"),
+            ("old_terms: [a?]", "YAML이 목록의 구조로 읽습니다"),
+            ("old_terms: [a #1]", "YAML이 주석으로 읽습니다"),
+        ):
+            self.write("wiki/가.md", head + line + "\n---\n본문\n")
+            self.assertProblem(part)
+        page = head + "---\n본문\n"
+        for text, part in (
+            (page.replace("\n", "\r\n"), "줄바꿈이 CRLF입니다"),
+            (page.replace("---\n", "--- \n", 1), "첫 줄은 `---`뿐이어야 합니다"),
+            (head + "--- \n본문\n", "frontmatter를 닫는 ---가 없습니다"),
+            (head + "---", "frontmatter를 닫는 ---가 없습니다"),
+        ):
+            (self.root / "wiki/가.md").write_bytes(text.encode("utf-8"))
+            self.assertProblem(part)
+        # 값 가운데의 기호와 공백 없는 -는 YAML도 같은 글로 읽는다.
+        self.write("wiki/-z 옵션 (a:b).md", PAGE.format(title="-z 옵션 (a:b)", sources="raw/2026-12-08-a.md", body="본문"))
+        self.write("wiki/가.md", page)
+        self.write("wiki/index.md", "# 목차\n- [[가]]\n- [[-z 옵션 (a:b)]]\n")
+        self.assertEqual(self.problems(), [])
+
     def test_broken_link_and_missing_index_entry(self):
         self.write("wiki/나.md", PAGE.format(title="나", sources="raw/2026-12-08-a.md", body="[[가]] [[없는 페이지]]\n```\n[[코드 안은 무시]]\n```"))
         self.assertProblem("wiki/나.md: [[없는 페이지]]")
