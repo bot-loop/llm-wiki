@@ -17,9 +17,9 @@ class LintTest(unittest.TestCase):
         self.root = Path(self.tmp.name)
         for d in ("raw", "wiki", "norms"):
             (self.root / d).mkdir()
-        self.write("raw/a.md", "원본")
+        self.write("raw/2026-12-08-a.md", "원본")
         lint.add_raw(self.root)
-        self.write("wiki/가.md", PAGE.format(title="가", sources="raw/a.md", body="본문"))
+        self.write("wiki/가.md", PAGE.format(title="가", sources="raw/2026-12-08-a.md", body="본문"))
         self.write("wiki/index.md", "# 목차\n- [[가]]\n")
 
     def write(self, rel, text):
@@ -34,9 +34,9 @@ class LintTest(unittest.TestCase):
 
     def test_uncited_lists_raw_without_a_page(self):
         self.assertEqual(lint.uncited(self.root), [])
-        self.write("raw/b.md", "새 원본")
+        self.write("raw/2026-12-08-b.md", "새 원본")
         lint.add_raw(self.root)
-        self.assertEqual(lint.uncited(self.root), ["raw/b.md"])
+        self.assertEqual(lint.uncited(self.root), ["raw/2026-12-08-b.md"])
         self.assertEqual(lint.main(["--root", str(self.root), "--uncited"]), 1)
 
     def test_collect_runs_brings_in_only_new_content(self):
@@ -54,20 +54,36 @@ class LintTest(unittest.TestCase):
         self.assertEqual(self.problems(), [])
 
     def test_raw_changed_after_registration(self):
-        self.write("raw/a.md", "고친 원본")
-        self.assertProblem("raw/a.md: 등록한 뒤에 내용이 바뀌었습니다")
+        self.write("raw/2026-12-08-a.md", "고친 원본")
+        self.assertProblem("raw/2026-12-08-a.md: 등록한 뒤에 내용이 바뀌었습니다")
 
     def test_raw_deleted_or_unregistered(self):
-        (self.root / "raw/a.md").unlink()
-        self.write("raw/b.md", "새 원본")
-        self.assertProblem("raw/a.md: 원본 목록에 있는데 파일이 없습니다")
-        self.assertProblem("raw/b.md: 원본 목록")
+        (self.root / "raw/2026-12-08-a.md").unlink()
+        self.write("raw/2026-12-08-b.md", "새 원본")
+        self.assertProblem("raw/2026-12-08-a.md: 원본 목록에 있는데 파일이 없습니다")
+        self.assertProblem("raw/2026-12-08-b.md: 원본 목록")
 
     def test_add_raw_never_rewrites_existing_entries(self):
-        self.write("raw/a.md", "고친 원본")
-        self.write("raw/b.md", "새 원본")
-        self.assertEqual(lint.add_raw(self.root), ["raw/b.md"])
-        self.assertProblem("raw/a.md: 등록한 뒤에 내용이 바뀌었습니다")
+        self.write("raw/2026-12-08-a.md", "고친 원본")
+        self.write("raw/2026-12-08-b.md", "새 원본")
+        self.assertEqual(lint.add_raw(self.root), ["raw/2026-12-08-b.md"])
+        self.assertProblem("raw/2026-12-08-a.md: 등록한 뒤에 내용이 바뀌었습니다")
+
+    def test_add_raw_skips_names_outside_the_rule(self):
+        (self.root / "raw/sub").mkdir()
+        for rel in ("raw/.DS_Store", "raw/메모.md", "raw/2026-12-08-표.txt", "raw/sub/2026-12-08-c.md"):
+            self.write(rel, "원본이 아닌 것")
+        self.write("raw/2026-12-08-b.md", "새 원본")
+        self.assertProblem("raw/2026-12-08-b.md: 원본 목록(raw/MANIFEST)에 없습니다. `tools/lint.py --add-raw`로 등록하세요")
+        for rel in ("raw/메모.md", "raw/2026-12-08-표.txt", "raw/sub/2026-12-08-c.md"):
+            self.assertProblem(f"{rel}: 이름이 raw/YYYY-MM-DD-무엇.md 모양이 아니라 등록하지 않습니다")
+        self.assertFalse(any(".DS_Store" in p for p in self.problems()))
+        # 이름이 맞는 것은 등록하고, 맞지 않는 것이 남아 있으면 1로 끝난다.
+        self.assertEqual(lint.main(["--root", str(self.root), "--add-raw"]), 1)
+        self.assertEqual(sorted(lint.read_manifest(self.root)), ["raw/2026-12-08-a.md", "raw/2026-12-08-b.md"])
+        for rel in ("raw/메모.md", "raw/2026-12-08-표.txt", "raw/sub/2026-12-08-c.md"):
+            (self.root / rel).unlink()
+        self.assertEqual(lint.main(["--root", str(self.root), "--add-raw"]), 0)
 
     def test_page_needs_existing_source_under_raw(self):
         self.write("wiki/가.md", PAGE.format(title="가", sources="raw/없음.md, wiki/index.md", body="본문"))
@@ -79,12 +95,12 @@ class LintTest(unittest.TestCase):
     def test_frontmatter_rules(self):
         self.write("wiki/가.md", "본문만")
         self.assertProblem("frontmatter(---)가 없습니다")
-        self.write("wiki/가.md", "---\ntitle: 나\nsources: [raw/a.md]\nupdated: 어제\nextra: 1\n---\n")
+        self.write("wiki/가.md", "---\ntitle: 나\nsources: [raw/2026-12-08-a.md]\nupdated: 어제\nextra: 1\n---\n")
         for part in ("title('나')이 파일 이름('가')과 다릅니다", "updated는 YYYY-MM-DD", "extra는 모르는 항목"):
             self.assertProblem(part)
 
     def test_broken_link_and_missing_index_entry(self):
-        self.write("wiki/나.md", PAGE.format(title="나", sources="raw/a.md", body="[[가]] [[없는 페이지]]\n```\n[[코드 안은 무시]]\n```"))
+        self.write("wiki/나.md", PAGE.format(title="나", sources="raw/2026-12-08-a.md", body="[[가]] [[없는 페이지]]\n```\n[[코드 안은 무시]]\n```"))
         self.assertProblem("wiki/나.md: [[없는 페이지]]")
         self.assertProblem("wiki/index.md: wiki/나.md가 목차에 없습니다")
         self.assertFalse(any("코드 안은 무시" in p for p in self.problems()))
@@ -94,7 +110,7 @@ class LintTest(unittest.TestCase):
             (self.root / d).mkdir()
         self.write("norms/runs/T-1.md", "### 실행 기록\n")
         self.assertEqual(self.problems(), [])
-        self.write("wiki/sub/나.md", PAGE.format(title="나", sources="raw/a.md", body="본문"))
+        self.write("wiki/sub/나.md", PAGE.format(title="나", sources="raw/2026-12-08-a.md", body="본문"))
         self.write("norms/sub/규칙.md", "머리말 없는 글")
         self.assertProblem("wiki/sub/나.md: 하위 폴더의 글은 검사도 받지 않고 목차에서도 닿지 않습니다. wiki/ 바로 아래에 두세요")
         self.assertProblem("norms/sub/규칙.md: 하위 폴더의 글은")
@@ -110,14 +126,14 @@ class LintTest(unittest.TestCase):
         self.assertProblem("norms/규칙.md: 본문이 81줄")
 
     def test_superseded_page(self):
-        old = "---\ntitle: 옛\nsources: [raw/a.md]\nupdated: 2026-12-08\nsuperseded_by: {by}\n---\n본문\n"
+        old = "---\ntitle: 옛\nsources: [raw/2026-12-08-a.md]\nupdated: 2026-12-08\nsuperseded_by: {by}\n---\n본문\n"
         self.write("wiki/옛.md", old.format(by="가"))
         self.write("wiki/index.md", "# 목차\n- [[가]]\n- [[옛]]\n")
         self.assertEqual(self.problems(), [])
         # 대신하는 페이지가 옛 페이지를 가리키는 것은 괜찮고, 다른 유효한 페이지가 가리키면 문제다.
-        self.write("wiki/가.md", PAGE.format(title="가", sources="raw/a.md", body="경위는 [[옛]]"))
+        self.write("wiki/가.md", PAGE.format(title="가", sources="raw/2026-12-08-a.md", body="경위는 [[옛]]"))
         self.assertEqual(self.problems(), [])
-        self.write("wiki/나.md", PAGE.format(title="나", sources="raw/a.md", body="근거는 [[옛]]"))
+        self.write("wiki/나.md", PAGE.format(title="나", sources="raw/2026-12-08-a.md", body="근거는 [[옛]]"))
         self.write("wiki/index.md", "# 목차\n- [[가]]\n- [[옛]]\n- [[나]]\n")
         self.assertProblem("wiki/나.md: [[옛]]은 대체된 페이지입니다. [[가]]을 가리키세요")
         self.write("wiki/옛.md", old.format(by="없는 페이지"))
@@ -126,7 +142,7 @@ class LintTest(unittest.TestCase):
         self.assertProblem("superseded_by('옛')에 해당하는 다른 페이지가 없습니다")
 
     def test_norm_citing_superseded_page(self):
-        old = "---\ntitle: 옛\nsources: [raw/a.md]\nupdated: 2026-12-08\nsuperseded_by: {by}\n---\n본문\n"
+        old = "---\ntitle: 옛\nsources: [raw/2026-12-08-a.md]\nupdated: 2026-12-08\nsuperseded_by: {by}\n---\n본문\n"
         self.write("wiki/옛.md", old.format(by="가"))
         self.write("wiki/index.md", "# 목차\n- [[가]]\n- [[옛]]\n- [[규칙]]\n")
         self.write("norms/규칙.md", NORM.format(title="규칙", sources="wiki/가.md", body="본문"))
@@ -143,20 +159,20 @@ class LintTest(unittest.TestCase):
     def test_retired_term_in_valid_page(self):
         self.write("retired-terms.txt", "# 설명\n옛이름 -> 새이름\nold/ -> new/\n")
         self.assertEqual(self.problems(), [])
-        self.write("wiki/가.md", PAGE.format(title="가", sources="raw/a.md", body="옛이름의 브랜치는 `old/T-1`이다"))
+        self.write("wiki/가.md", PAGE.format(title="가", sources="raw/2026-12-08-a.md", body="옛이름의 브랜치는 `old/T-1`이다"))
         self.assertProblem("wiki/가.md: 퇴역한 용어 '옛이름'을 씁니다. 지금 용어는 '새이름'입니다")
         self.assertProblem("wiki/가.md: 퇴역한 용어 'old/'을 씁니다. 지금 용어는 'new/'입니다")
         # 영문자·숫자에 이어 붙은 것은 다른 낱말이다.
-        self.write("wiki/가.md", PAGE.format(title="가", sources="raw/a.md", body="`threshold/T-1`과 옛이름2"))
+        self.write("wiki/가.md", PAGE.format(title="가", sources="raw/2026-12-08-a.md", body="`threshold/T-1`과 옛이름2"))
         self.assertFalse(any("'old/'" in p for p in self.problems()))
         self.assertProblem("퇴역한 용어 '옛이름'을 씁니다")
 
     def test_old_terms_keeps_a_record_page(self):
         self.write("retired-terms.txt", "옛이름 -> 새이름\nold/ -> new/\n")
-        record = "---\ntitle: 옛이름 기록\nsources: [raw/a.md]\nupdated: 2026-12-08\nold_terms: [{terms}]\n---\n{body}\n"
+        record = "---\ntitle: 옛이름 기록\nsources: [raw/2026-12-08-a.md]\nupdated: 2026-12-08\nold_terms: [{terms}]\n---\n{body}\n"
         self.write("wiki/옛이름 기록.md", record.format(terms="옛이름", body="옛이름을 돌렸다"))
         # 유효한 페이지와 목차가 옛 기록 페이지를 제목으로 가리키는 것은 용어를 쓰는 것이 아니다.
-        self.write("wiki/가.md", PAGE.format(title="가", sources="raw/a.md", body="그 전의 일은 [[옛이름 기록]]"))
+        self.write("wiki/가.md", PAGE.format(title="가", sources="raw/2026-12-08-a.md", body="그 전의 일은 [[옛이름 기록]]"))
         self.write("wiki/index.md", "# 목차\n- [[가]]\n- [[옛이름 기록]] — 이름이 바뀌기 전의 기록\n")
         self.assertEqual(self.problems(), [])
         # 적은 용어만 걸리지 않는다.
@@ -192,7 +208,7 @@ class LintTest(unittest.TestCase):
         self.assertProblem("2번째 줄의 옛 용어 '옛이름'은 1번째 줄에 이미 있습니다")
 
     def test_duplicate_title_across_folders(self):
-        self.write("norms/가.md", NORM.format(title="가", sources="raw/a.md", body="본문"))
+        self.write("norms/가.md", NORM.format(title="가", sources="raw/2026-12-08-a.md", body="본문"))
         self.assertProblem("제목이 wiki/가.md와 겹칩니다")
 
     def test_cli_exit_code(self):

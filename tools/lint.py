@@ -33,6 +33,7 @@ SOURCE_PREFIX = {"wiki": ("raw/",), "norms": ("raw/", "wiki/")}
 
 LINK = re.compile(r"\[\[([^\]|#]+)")
 DATE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+RAW_NAME = re.compile(r"^raw/\d{4}-\d{2}-\d{2}-[^/]+\.md$")
 FENCE = re.compile(r"^(```|~~~)")
 WORD = "A-Za-z0-9_"
 
@@ -135,20 +136,34 @@ def retired_in(rel: str, text: str, retired: dict[str, str]) -> list[str]:
 
 
 def raw_files(root: Path) -> list[str]:
+    """raw/ 아래의 파일. 점으로 시작하는 파일(Finder의 .DS_Store 등)은 원본으로 세지 않는다."""
     raw = root / "raw"
     if not raw.is_dir():
         return []
     return sorted(
         p.relative_to(root).as_posix()
         for p in raw.rglob("*")
-        if p.is_file() and not (p.parent == raw and p.name in RAW_EXEMPT)
+        if p.is_file() and not p.name.startswith(".") and not (p.parent == raw and p.name in RAW_EXEMPT)
     )
 
 
-def add_raw(root: Path) -> list[str]:
-    """목록에 없는 원본만 덧붙인다. 이미 있는 줄은 고치지 않는다."""
+def unregistered(root: Path) -> tuple[list[str], list[str]]:
+    """목록에 없는 원본을 등록할 수 있는 것과 이름이 규칙과 달라 등록하지 않는 것으로 나눈다.
+
+    등록한 원본은 이름도 바꿀 수 없으므로 이름은 등록하기 전에만 고칠 수 있다.
+    """
     known = read_manifest(root)
     new = [name for name in raw_files(root) if name not in known]
+    return [name for name in new if RAW_NAME.match(name)], [name for name in new if not RAW_NAME.match(name)]
+
+
+def misnamed(name: str) -> str:
+    return f"{name}: 이름이 raw/YYYY-MM-DD-무엇.md 모양이 아니라 등록하지 않습니다. 이름을 고치거나 raw/ 밖으로 옮기세요"
+
+
+def add_raw(root: Path) -> list[str]:
+    """목록에 없고 이름이 규칙에 맞는 원본만 덧붙인다. 이미 있는 줄은 고치지 않는다."""
+    new, _ = unregistered(root)
     if new:
         with (root / MANIFEST).open("a", encoding="utf-8") as f:
             for name in new:
@@ -199,8 +214,10 @@ def check(root: Path) -> list[str]:
 
     manifest = read_manifest(root)
     on_disk = set(raw_files(root))
-    for name in sorted(on_disk - manifest.keys()):
+    new, bad = unregistered(root)
+    for name in new:
         problems.append(f"{name}: 원본 목록({MANIFEST})에 없습니다. `tools/lint.py --add-raw`로 등록하세요")
+    problems += [misnamed(name) for name in bad]
     for name, digest in sorted(manifest.items()):
         if name not in on_disk:
             problems.append(f"{name}: 원본 목록에 있는데 파일이 없습니다. 원본은 지우지 않습니다")
@@ -328,7 +345,10 @@ def main(argv: list[str]) -> int:
             new += collect_runs(args.root, args.collect_runs, datetime.date.today().isoformat())
         for name in new:
             print(f"등록: {name}")
-        return 0
+        _, bad = unregistered(args.root)
+        for name in bad:
+            print(misnamed(name))
+        return 1 if bad else 0
     if args.uncited:
         missing = uncited(args.root)
         for name in missing:
