@@ -22,3 +22,7 @@ python3 -m unittest discover -s tests    # 검사기 테스트
   2. `factory scout`가 점검 `python3 tools/lint.py --uncited`를 돌린다. 어느 페이지도 근거로 삼지 않은 원본이 있으면 `draft` 일감이 생긴다.
   3. 사람이 그 일감을 `ready`로 올리면 에이전트가 관찰 페이지를 쓰고 검토 요청을 올린다. 병합은 사람이 한다.
 - 이 저장소도 software-factory의 대상이 될 수 있다(`.factory.yaml`). 그때 `norms/`, `tools/`, `tests/`, `raw/MANIFEST`, `AGENTS.md`, `CLAUDE.md`는 보호 경로라서 에이전트가 바꾸면 멈춘다. 규범으로 올리는 일과 검사 기준을 바꾸는 일은 사람이 한다.
+
+## 확인한 것 (2026-12-09)
+
+이 저장소의 사본을 대상으로 위 순서를 한 번 돌렸다. 실행 기록 하나를 들여오니 점검이 실패해 draft 일감이 생겼고, `ready`로 올리자 Claude Code가 그 원본에 적힌 것만으로 관찰 페이지와 목차 한 줄을 써서 올렸다. 그 브랜치에서 `lint.py`와 `lint.py --uncited`가 모두 0으로 끝났다.
