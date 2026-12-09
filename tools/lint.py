@@ -17,18 +17,21 @@ from pathlib import Path
 PAGE_DIRS = ("wiki", "norms")
 INDEX = "wiki/index.md"
 MANIFEST = "raw/MANIFEST"
+RETIRED = "retired-terms.txt"
 RAW_EXEMPT = {"MANIFEST", "README.md"}
 MAX_LINES = {"wiki": 200, "norms": 80}
 REQUIRED = {"wiki": {"title", "sources", "updated"}, "norms": {"title", "sources", "updated", "approved_by", "approved_on"}}
-# 다른 페이지가 이 페이지를 대신하게 됐을 때 적는다. 값은 대신하는 페이지의 제목이다.
-OPTIONAL = {"superseded_by"}
-LIST_KEYS = {"sources"}
+# superseded_by: 다른 페이지가 이 페이지를 대신하게 됐을 때 적는다. 값은 대신하는 페이지의 제목이다.
+# old_terms: 옛 기록이라 그대로 두는 퇴역 용어를 적는다. 적은 용어만 이 페이지에서 걸리지 않는다.
+OPTIONAL = {"superseded_by", "old_terms"}
+LIST_KEYS = {"sources", "old_terms"}
 DATE_KEYS = {"updated", "approved_on"}
 SOURCE_PREFIX = {"wiki": ("raw/",), "norms": ("raw/", "wiki/")}
 
 LINK = re.compile(r"\[\[([^\]|#]+)")
 DATE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 FENCE = re.compile(r"^(```|~~~)")
+WORD = "A-Za-z0-9_"
 
 
 class FrontmatterError(ValueError):
@@ -90,6 +93,31 @@ def read_manifest(root: Path) -> dict[str, str]:
     return entries
 
 
+def read_retired(root: Path) -> tuple[dict[str, str], list[str]]:
+    """퇴역 용어 목록(옛 용어 -> 지금 용어)과 읽지 못한 줄. `#`로 시작하는 줄은 설명이다."""
+    terms: dict[str, str] = {}
+    problems: list[str] = []
+    path = root / RETIRED
+    if not path.exists():
+        return terms, problems
+    for n, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+        if not line.strip() or line.startswith("#"):
+            continue
+        old, _, new = (part.strip() for part in line.partition("->"))
+        if old and new:
+            terms[old] = new
+        else:
+            problems.append(f"{RETIRED}: {n}번째 줄이 `옛 용어 -> 지금 용어` 모양이 아닙니다: {line!r}")
+    return terms, problems
+
+
+def uses(text: str, term: str) -> bool:
+    """글이 용어를 쓰는지. 영문자·숫자에 이어 붙은 것은 다른 낱말로 본다(`loop/`는 `devloop/`에서 걸리지 않는다)."""
+    before = f"(?<![{WORD}])" if re.match(f"[{WORD}]", term) else ""
+    after = f"(?![{WORD}])" if re.search(f"[{WORD}]$", term) else ""
+    return re.search(before + re.escape(term) + after, text) is not None
+
+
 def raw_files(root: Path) -> list[str]:
     raw = root / "raw"
     if not raw.is_dir():
@@ -149,6 +177,9 @@ def check(root: Path) -> list[str]:
     bodies: dict[str, str] = {}  # 경로 -> 본문
     replaced: dict[str, str] = {}  # 대체된 페이지의 제목 -> 대신하는 페이지의 제목
 
+    retired, unread = read_retired(root)
+    problems += unread
+
     manifest = read_manifest(root)
     on_disk = set(raw_files(root))
     for name in sorted(on_disk - manifest.keys()):
@@ -200,6 +231,17 @@ def check(root: Path) -> list[str]:
                     problems.append(f"{rel}: 근거 {src}는 {' 또는 '.join(SOURCE_PREFIX[kind])} 아래여야 합니다")
                 elif not (root / src).is_file():
                     problems.append(f"{rel}: 근거 {src}가 없습니다")
+            # 링크의 대상 이름은 옛 기록 페이지의 제목일 수 있으므로 빼고 본다.
+            text = LINK.sub("", f"{title}\n{body}")
+            declared = meta.get("old_terms", [])
+            for term in declared:
+                if term not in retired:
+                    problems.append(f"{rel}: old_terms의 {term!r}은 퇴역 용어 목록({RETIRED})에 없습니다")
+                elif not uses(text, term):
+                    problems.append(f"{rel}: old_terms의 {term!r}을 이 페이지가 쓰지 않습니다. old_terms에서 지우세요")
+            for term, now in retired.items():
+                if term not in declared and uses(text, term):
+                    problems.append(f"{rel}: 퇴역한 용어 {term!r}을 씁니다. 지금 용어는 {now!r}입니다. 옛 기록이라 그대로 두는 페이지면 frontmatter의 old_terms에 적으세요")
             lines = body.strip().count("\n") + 1
             if lines > MAX_LINES[kind]:
                 problems.append(f"{rel}: 본문이 {lines}줄입니다 (상한 {MAX_LINES[kind]}줄). 나누거나 줄이세요")
@@ -225,7 +267,11 @@ def check(root: Path) -> list[str]:
     if not index.is_file():
         problems.append(f"{INDEX}: 없습니다")
     else:
-        listed = links(index.read_text(encoding="utf-8"))
+        index_text = index.read_text(encoding="utf-8")
+        for term, now in retired.items():
+            if uses(LINK.sub("", index_text), term):
+                problems.append(f"{INDEX}: 퇴역한 용어 {term!r}을 씁니다. 지금 용어는 {now!r}입니다")
+        listed = links(index_text)
         for name in listed:
             if name not in pages:
                 problems.append(f"{INDEX}: [[{name}]]에 해당하는 페이지가 없습니다")

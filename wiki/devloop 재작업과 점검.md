@@ -2,6 +2,7 @@
 title: devloop 재작업과 점검
 sources: [raw/2026-12-08-devloop-허용목록-재작업-점검.md]
 updated: 2026-12-08
+old_terms: [devloop]
 ---
 devloop의 네트워크 허용 목록, 수정 요청 재작업, 점검을 실제로 돌려 확인한 것이다. 격리 자체는 [[devloop 격리 실행]]에 있다.
 

@@ -2,6 +2,7 @@
 title: devloop 코드 리뷰
 sources: [raw/2026-12-09-devloop-코드-리뷰.md]
 updated: 2026-12-09
+old_terms: [devloop]
 ---
 구현한 세션과 다른 에이전트가 devloop을 읽기 전용으로 리뷰한 결과다. 결함 15건이 나왔다. 그 전의 실행 확인은 [[devloop 격리 실행]], [[devloop 재작업과 점검]]에 있다.
 
