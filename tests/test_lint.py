@@ -158,6 +158,14 @@ class LintTest(unittest.TestCase):
         self.assertProblem("wiki/index.md: 퇴역한 용어 '옛이름'을 씁니다")
         self.assertProblem("retired-terms.txt: 2번째 줄이 `옛 용어 -> 지금 용어` 모양이 아닙니다")
 
+    def test_retired_term_listed_twice(self):
+        self.write("retired-terms.txt", "옛이름 -> 새이름\n# 설명\n옛이름 -> 다른이름\n")
+        self.assertProblem("retired-terms.txt: 3번째 줄의 옛 용어 '옛이름'은 1번째 줄에 이미 있습니다. 한 줄만 남기세요")
+        # 먼저 나온 줄이 남는다.
+        self.assertEqual(lint.read_retired(self.root)[0], {"옛이름": "새이름"})
+        self.write("retired-terms.txt", "옛이름 -> 새이름\n옛이름 -> 새이름\n")
+        self.assertProblem("2번째 줄의 옛 용어 '옛이름'은 1번째 줄에 이미 있습니다")
+
     def test_duplicate_title_across_folders(self):
         self.write("norms/가.md", NORM.format(title="가", sources="raw/a.md", body="본문"))
         self.assertProblem("제목이 wiki/가.md와 겹칩니다")
