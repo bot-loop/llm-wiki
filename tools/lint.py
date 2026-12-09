@@ -18,6 +18,8 @@ PAGE_DIRS = ("wiki", "norms")
 INDEX = "wiki/index.md"
 MANIFEST = "raw/MANIFEST"
 RETIRED = "retired-terms.txt"
+# 페이지는 아니지만 에이전트와 사람이 규칙과 명령으로 읽는 글. 퇴역 용어만 본다.
+RULE_DOCS = ("README.md", "AGENTS.md")
 RUNS = "norms/runs/"
 RAW_EXEMPT = {"MANIFEST", "README.md"}
 MAX_LINES = {"wiki": 200, "norms": 80}
@@ -124,6 +126,12 @@ def uses(text: str, term: str) -> bool:
     before = f"(?<![{WORD}])" if re.match(f"[{WORD}]", term) else ""
     after = f"(?![{WORD}])" if re.search(f"[{WORD}]$", term) else ""
     return re.search(before + re.escape(term) + after, text) is not None
+
+
+def retired_in(rel: str, text: str, retired: dict[str, str]) -> list[str]:
+    """frontmatter가 없어 old_terms를 적을 수 없는 글(목차, README, AGENTS.md)에 남은 퇴역 용어."""
+    text = LINK.sub("", text)
+    return [f"{rel}: 퇴역한 용어 {term!r}을 씁니다. 지금 용어는 {now!r}입니다" for term, now in retired.items() if uses(text, term)]
 
 
 def raw_files(root: Path) -> list[str]:
@@ -288,14 +296,16 @@ def check(root: Path) -> list[str]:
             if stale(name, rel):
                 problems.append(f"{rel}: 근거 {src}는 대체된 페이지입니다. [[{replaced[name]}]]을 근거로 삼으세요")
 
+    for rel in RULE_DOCS:
+        if (root / rel).is_file():
+            problems += retired_in(rel, (root / rel).read_text(encoding="utf-8"), retired)
+
     index = root / INDEX
     if not index.is_file():
         problems.append(f"{INDEX}: 없습니다")
     else:
         index_text = index.read_text(encoding="utf-8")
-        for term, now in retired.items():
-            if uses(LINK.sub("", index_text), term):
-                problems.append(f"{INDEX}: 퇴역한 용어 {term!r}을 씁니다. 지금 용어는 {now!r}입니다")
+        problems += retired_in(INDEX, index_text, retired)
         listed = links(index_text)
         for name in listed:
             if name not in pages:
