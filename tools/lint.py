@@ -183,6 +183,7 @@ def check(root: Path) -> list[str]:
     problems: list[str] = []
     pages: dict[str, str] = {}   # 제목 -> 경로
     bodies: dict[str, str] = {}  # 경로 -> 본문
+    cited: dict[str, list[str]] = {}  # 경로 -> 근거로 적은 경로
     replaced: dict[str, str] = {}  # 대체된 페이지의 제목 -> 대신하는 페이지의 제목
 
     retired, unread = read_retired(root)
@@ -235,7 +236,7 @@ def check(root: Path) -> list[str]:
                 pages[title] = rel
                 if "superseded_by" in meta:
                     replaced[title] = meta["superseded_by"]
-            sources = meta.get("sources", [])
+            sources = cited[rel] = meta.get("sources", [])
             if "sources" in meta and not sources:
                 problems.append(f"{rel}: sources가 비어 있습니다. 근거 없는 페이지는 두지 않습니다")
             for src in sources:
@@ -265,15 +266,27 @@ def check(root: Path) -> list[str]:
             problems.append(f"{pages[title]}: superseded_by가 가리키는 [[{by}]]도 대체된 페이지입니다. 지금 유효한 페이지를 적으세요")
 
     by_path = {rel: title for title, rel in pages.items()}
-    for rel, body in bodies.items():
+
+    def stale(name: str | None, rel: str) -> bool:
+        """rel의 페이지가 name을 링크나 근거로 가리키면 낡은 내용이 계속 읽히는지.
+
+        대체된 페이지를 유효한 페이지가 가리킬 때다. 대신하는 페이지가 옛 페이지를 가리키는 것(경위 설명)은 둔다.
+        """
         me = by_path.get(rel)
+        return name in replaced and me not in replaced and replaced[name] != me
+
+    for rel, body in bodies.items():
         for name in links(body):
             if name not in pages:
                 problems.append(f"{rel}: [[{name}]]에 해당하는 페이지가 없습니다")
-            # 대체된 페이지를 유효한 페이지가 근거처럼 가리키면 낡은 내용이 계속 읽힌다.
-            # 대신하는 페이지가 옛 페이지를 가리키는 것(경위 설명)은 둔다.
-            elif name in replaced and me not in replaced and replaced[name] != me:
+            elif stale(name, rel):
                 problems.append(f"{rel}: [[{name}]]은 대체된 페이지입니다. [[{replaced[name]}]]을 가리키세요")
+    # 규범은 wiki/ 페이지를 근거로 적을 수 있다. 원본(raw/)은 페이지가 아니라 by_path에 없다.
+    for rel, sources in cited.items():
+        for src in sources:
+            name = by_path.get(src)
+            if stale(name, rel):
+                problems.append(f"{rel}: 근거 {src}는 대체된 페이지입니다. [[{replaced[name]}]]을 근거로 삼으세요")
 
     index = root / INDEX
     if not index.is_file():
