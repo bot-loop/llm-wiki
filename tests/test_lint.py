@@ -91,6 +91,16 @@ class LintTest(unittest.TestCase):
             (self.root / rel).unlink()
         self.assertEqual(lint.main(["--root", str(self.root), "--add-raw"]), 0)
 
+    def test_date_must_be_on_the_calendar(self):
+        self.write("raw/2026-13-99-b.md", "날짜를 잘못 친 원본")
+        self.write("raw/2026-02-28-c.md", "새 원본")
+        self.assertProblem("raw/2026-13-99-b.md: 이름의 날짜(2026-13-99)가 달력에 없어 등록하지 않습니다")
+        self.assertEqual(lint.main(["--root", str(self.root), "--add-raw"]), 1)
+        self.assertEqual(sorted(lint.read_manifest(self.root)), ["raw/2026-02-28-c.md", "raw/2026-12-08-a.md"])
+        (self.root / "raw/2026-13-99-b.md").unlink()
+        self.write("wiki/가.md", PAGE.format(title="가", sources="raw/2026-12-08-a.md, raw/2026-02-28-c.md", body="본문").replace("2026-12-08\n---", "2026-02-30\n---"))
+        self.assertEqual(self.problems(), ["wiki/가.md: updated가 달력에 없는 날짜입니다: '2026-02-30'"])
+
     def test_page_needs_existing_source_under_raw(self):
         self.write("wiki/가.md", PAGE.format(title="가", sources="raw/없음.md, wiki/index.md", body="본문"))
         self.assertProblem("근거 raw/없음.md가 없습니다")

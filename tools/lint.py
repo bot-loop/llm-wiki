@@ -32,7 +32,7 @@ SOURCE_PREFIX = {"wiki": ("raw/",), "norms": ("raw/", "wiki/")}
 
 LINK = re.compile(r"\[\[([^\]|#]+)")
 DATE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
-RAW_NAME = re.compile(r"^raw/\d{4}-\d{2}-\d{2}-[^/]+\.md$")
+RAW_NAME = re.compile(r"^raw/(\d{4}-\d{2}-\d{2})-[^/]+\.md$")
 FENCE = re.compile(r"^(```|~~~)")
 # software-factory는 실행 기록 하나를 `### 때 결과` 줄로 시작한다 (internal/localmd/memory.go의 Record).
 RECORD = re.compile(r"^(?=### )", re.M)
@@ -149,6 +149,20 @@ def raw_files(root: Path) -> list[str]:
     )
 
 
+def on_calendar(text: str) -> bool:
+    """YYYY-MM-DD 모양의 글이 달력에 있는 날짜인지. 2026-13-99는 모양만 맞다."""
+    try:
+        datetime.date.fromisoformat(text)
+    except ValueError:
+        return False
+    return True
+
+
+def registrable(name: str) -> bool:
+    m = RAW_NAME.match(name)
+    return m is not None and on_calendar(m.group(1))
+
+
 def unregistered(root: Path) -> tuple[list[str], list[str]]:
     """목록에 없는 원본을 등록할 수 있는 것과 이름이 규칙과 달라 등록하지 않는 것으로 나눈다.
 
@@ -156,10 +170,13 @@ def unregistered(root: Path) -> tuple[list[str], list[str]]:
     """
     known = read_manifest(root)
     new = [name for name in raw_files(root) if name not in known]
-    return [name for name in new if RAW_NAME.match(name)], [name for name in new if not RAW_NAME.match(name)]
+    return [name for name in new if registrable(name)], [name for name in new if not registrable(name)]
 
 
 def misnamed(name: str) -> str:
+    m = RAW_NAME.match(name)
+    if m:
+        return f"{name}: 이름의 날짜({m.group(1)})가 달력에 없어 등록하지 않습니다. 이름을 고치세요"
     return f"{name}: 이름이 raw/YYYY-MM-DD-무엇.md 모양이 아니라 등록하지 않습니다. 이름을 고치거나 raw/ 밖으로 옮기세요"
 
 
@@ -261,6 +278,8 @@ def check(root: Path) -> list[str]:
             for key in sorted(DATE_KEYS & meta.keys()):
                 if not DATE.match(meta[key]):
                     problems.append(f"{rel}: {key}는 YYYY-MM-DD여야 합니다: {meta[key]!r}")
+                elif not on_calendar(meta[key]):
+                    problems.append(f"{rel}: {key}가 달력에 없는 날짜입니다: {meta[key]!r}")
             if "approved_by" in meta and not meta["approved_by"]:
                 problems.append(f"{rel}: approved_by가 비어 있습니다")
             title = meta.get("title", "")
