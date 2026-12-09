@@ -1,0 +1,202 @@
+#!/usr/bin/env python3
+"""위키 구조 검사. 글의 내용이 맞는지는 보지 않고, 기계로 확인되는 규칙만 본다.
+
+사용: python3 tools/lint.py [--root 폴더] [--add-raw]
+문제가 있으면 `경로: 사유`를 한 줄씩 적고 1로 끝난다.
+"""
+from __future__ import annotations
+
+import argparse
+import hashlib
+import re
+import sys
+from pathlib import Path
+
+PAGE_DIRS = ("wiki", "norms")
+INDEX = "wiki/index.md"
+MANIFEST = "raw/MANIFEST"
+RAW_EXEMPT = {"MANIFEST", "README.md"}
+MAX_LINES = {"wiki": 200, "norms": 80}
+REQUIRED = {"wiki": {"title", "sources", "updated"}, "norms": {"title", "sources", "updated", "approved_by", "approved_on"}}
+LIST_KEYS = {"sources"}
+DATE_KEYS = {"updated", "approved_on"}
+SOURCE_PREFIX = {"wiki": ("raw/",), "norms": ("raw/", "wiki/")}
+
+LINK = re.compile(r"\[\[([^\]|#]+)")
+DATE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+FENCE = re.compile(r"^(```|~~~)")
+
+
+class FrontmatterError(ValueError):
+    pass
+
+
+def parse_page(text: str) -> tuple[dict, str]:
+    """맨 위 `---` 사이의 `키: 값`을 읽는다. 값은 한 줄 글이거나 `[a, b]` 목록이다."""
+    lines = text.split("\n")
+    if not lines or lines[0].strip() != "---":
+        raise FrontmatterError("맨 위에 frontmatter(---)가 없습니다")
+    try:
+        end = next(i for i in range(1, len(lines)) if lines[i].strip() == "---")
+    except StopIteration:
+        raise FrontmatterError("frontmatter를 닫는 ---가 없습니다") from None
+    meta: dict = {}
+    for line in lines[1:end]:
+        if not line.strip():
+            continue
+        key, sep, value = line.partition(":")
+        key, value = key.strip(), value.strip()
+        if not sep or not key:
+            raise FrontmatterError(f"frontmatter 줄을 읽지 못했습니다: {line!r}")
+        if key in meta:
+            raise FrontmatterError(f"frontmatter에 {key}가 두 번 나옵니다")
+        if key in LIST_KEYS:
+            if not (value.startswith("[") and value.endswith("]")):
+                raise FrontmatterError(f"{key}는 [a, b] 모양의 목록이어야 합니다")
+            meta[key] = [item.strip() for item in value[1:-1].split(",") if item.strip()]
+        else:
+            meta[key] = value
+    return meta, "\n".join(lines[end + 1:])
+
+
+def links(body: str) -> list[str]:
+    """코드 블록 밖의 [[이름]] 링크."""
+    found, in_code = [], False
+    for line in body.split("\n"):
+        if FENCE.match(line.strip()):
+            in_code = not in_code
+        elif not in_code:
+            found += [name.strip() for name in LINK.findall(line)]
+    return found
+
+
+def sha256(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def read_manifest(root: Path) -> dict[str, str]:
+    path = root / MANIFEST
+    entries: dict[str, str] = {}
+    if not path.exists():
+        return entries
+    for line in path.read_text(encoding="utf-8").splitlines():
+        if line.strip():
+            digest, _, name = line.partition("  ")
+            entries[name] = digest
+    return entries
+
+
+def raw_files(root: Path) -> list[str]:
+    raw = root / "raw"
+    if not raw.is_dir():
+        return []
+    return sorted(
+        p.relative_to(root).as_posix()
+        for p in raw.rglob("*")
+        if p.is_file() and not (p.parent == raw and p.name in RAW_EXEMPT)
+    )
+
+
+def add_raw(root: Path) -> list[str]:
+    """목록에 없는 원본만 덧붙인다. 이미 있는 줄은 고치지 않는다."""
+    known = read_manifest(root)
+    new = [name for name in raw_files(root) if name not in known]
+    if new:
+        with (root / MANIFEST).open("a", encoding="utf-8") as f:
+            for name in new:
+                f.write(f"{sha256(root / name)}  {name}\n")
+    return new
+
+
+def check(root: Path) -> list[str]:
+    problems: list[str] = []
+    pages: dict[str, str] = {}   # 제목 -> 경로
+    bodies: dict[str, str] = {}  # 경로 -> 본문
+
+    manifest = read_manifest(root)
+    on_disk = set(raw_files(root))
+    for name in sorted(on_disk - manifest.keys()):
+        problems.append(f"{name}: 원본 목록({MANIFEST})에 없습니다. `tools/lint.py --add-raw`로 등록하세요")
+    for name, digest in sorted(manifest.items()):
+        if name not in on_disk:
+            problems.append(f"{name}: 원본 목록에 있는데 파일이 없습니다. 원본은 지우지 않습니다")
+        elif sha256(root / name) != digest:
+            problems.append(f"{name}: 등록한 뒤에 내용이 바뀌었습니다. 원본은 고치지 않습니다")
+
+    for kind in PAGE_DIRS:
+        folder = root / kind
+        if not folder.is_dir():
+            continue
+        for path in sorted(folder.rglob("*.md")):
+            rel = path.relative_to(root).as_posix()
+            if rel == INDEX:
+                continue
+            try:
+                meta, body = parse_page(path.read_text(encoding="utf-8"))
+            except FrontmatterError as e:
+                problems.append(f"{rel}: {e}")
+                continue
+            bodies[rel] = body
+            for key in sorted(REQUIRED[kind] - meta.keys()):
+                problems.append(f"{rel}: frontmatter에 {key}가 없습니다")
+            for key in sorted(meta.keys() - REQUIRED[kind]):
+                problems.append(f"{rel}: frontmatter의 {key}는 모르는 항목입니다")
+            for key in sorted(DATE_KEYS & meta.keys()):
+                if not DATE.match(meta[key]):
+                    problems.append(f"{rel}: {key}는 YYYY-MM-DD여야 합니다: {meta[key]!r}")
+            if "approved_by" in meta and not meta["approved_by"]:
+                problems.append(f"{rel}: approved_by가 비어 있습니다")
+            title = meta.get("title", "")
+            if title != path.stem:
+                problems.append(f"{rel}: title({title!r})이 파일 이름({path.stem!r})과 다릅니다")
+            elif title in pages:
+                problems.append(f"{rel}: 제목이 {pages[title]}와 겹칩니다")
+            else:
+                pages[title] = rel
+            sources = meta.get("sources", [])
+            if "sources" in meta and not sources:
+                problems.append(f"{rel}: sources가 비어 있습니다. 근거 없는 페이지는 두지 않습니다")
+            for src in sources:
+                if not src.startswith(SOURCE_PREFIX[kind]):
+                    problems.append(f"{rel}: 근거 {src}는 {' 또는 '.join(SOURCE_PREFIX[kind])} 아래여야 합니다")
+                elif not (root / src).is_file():
+                    problems.append(f"{rel}: 근거 {src}가 없습니다")
+            lines = body.strip().count("\n") + 1
+            if lines > MAX_LINES[kind]:
+                problems.append(f"{rel}: 본문이 {lines}줄입니다 (상한 {MAX_LINES[kind]}줄). 나누거나 줄이세요")
+
+    for rel, body in bodies.items():
+        for name in links(body):
+            if name not in pages:
+                problems.append(f"{rel}: [[{name}]]에 해당하는 페이지가 없습니다")
+
+    index = root / INDEX
+    if not index.is_file():
+        problems.append(f"{INDEX}: 없습니다")
+    else:
+        listed = links(index.read_text(encoding="utf-8"))
+        for name in listed:
+            if name not in pages:
+                problems.append(f"{INDEX}: [[{name}]]에 해당하는 페이지가 없습니다")
+        for title in sorted(pages.keys() - set(listed)):
+            problems.append(f"{INDEX}: {pages[title]}가 목차에 없습니다")
+    return problems
+
+
+def main(argv: list[str]) -> int:
+    parser = argparse.ArgumentParser(description="위키 구조 검사")
+    parser.add_argument("--root", type=Path, default=Path(__file__).resolve().parent.parent)
+    parser.add_argument("--add-raw", action="store_true", help="목록에 없는 원본을 등록한다")
+    args = parser.parse_args(argv)
+    if args.add_raw:
+        for name in add_raw(args.root):
+            print(f"등록: {name}")
+        return 0
+    problems = check(args.root)
+    for line in problems:
+        print(line)
+    return 1 if problems else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

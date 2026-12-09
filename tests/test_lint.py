@@ -1,0 +1,94 @@
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "tools"))
+import lint  # noqa: E402
+
+PAGE = "---\ntitle: {title}\nsources: [{sources}]\nupdated: 2026-12-08\n---\n{body}\n"
+NORM = "---\ntitle: {title}\nsources: [{sources}]\nupdated: 2026-12-08\napproved_by: me\napproved_on: 2026-12-08\n---\n{body}\n"
+
+
+class LintTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name)
+        for d in ("raw", "wiki", "norms"):
+            (self.root / d).mkdir()
+        self.write("raw/a.md", "원본")
+        lint.add_raw(self.root)
+        self.write("wiki/가.md", PAGE.format(title="가", sources="raw/a.md", body="본문"))
+        self.write("wiki/index.md", "# 목차\n- [[가]]\n")
+
+    def write(self, rel, text):
+        (self.root / rel).write_text(text, encoding="utf-8")
+
+    def problems(self):
+        return lint.check(self.root)
+
+    def assertProblem(self, part):
+        found = self.problems()
+        self.assertTrue(any(part in p for p in found), f"{part!r}가 없음: {found}")
+
+    def test_clean_wiki_passes(self):
+        self.assertEqual(self.problems(), [])
+
+    def test_raw_changed_after_registration(self):
+        self.write("raw/a.md", "고친 원본")
+        self.assertProblem("raw/a.md: 등록한 뒤에 내용이 바뀌었습니다")
+
+    def test_raw_deleted_or_unregistered(self):
+        (self.root / "raw/a.md").unlink()
+        self.write("raw/b.md", "새 원본")
+        self.assertProblem("raw/a.md: 원본 목록에 있는데 파일이 없습니다")
+        self.assertProblem("raw/b.md: 원본 목록")
+
+    def test_add_raw_never_rewrites_existing_entries(self):
+        self.write("raw/a.md", "고친 원본")
+        self.write("raw/b.md", "새 원본")
+        self.assertEqual(lint.add_raw(self.root), ["raw/b.md"])
+        self.assertProblem("raw/a.md: 등록한 뒤에 내용이 바뀌었습니다")
+
+    def test_page_needs_existing_source_under_raw(self):
+        self.write("wiki/가.md", PAGE.format(title="가", sources="raw/없음.md, wiki/index.md", body="본문"))
+        self.assertProblem("근거 raw/없음.md가 없습니다")
+        self.assertProblem("근거 wiki/index.md는 raw/ 아래여야 합니다")
+        self.write("wiki/가.md", PAGE.format(title="가", sources="", body="본문"))
+        self.assertProblem("sources가 비어 있습니다")
+
+    def test_frontmatter_rules(self):
+        self.write("wiki/가.md", "본문만")
+        self.assertProblem("frontmatter(---)가 없습니다")
+        self.write("wiki/가.md", "---\ntitle: 나\nsources: [raw/a.md]\nupdated: 어제\nextra: 1\n---\n")
+        for part in ("title('나')이 파일 이름('가')과 다릅니다", "updated는 YYYY-MM-DD", "extra는 모르는 항목"):
+            self.assertProblem(part)
+
+    def test_broken_link_and_missing_index_entry(self):
+        self.write("wiki/나.md", PAGE.format(title="나", sources="raw/a.md", body="[[가]] [[없는 페이지]]\n```\n[[코드 안은 무시]]\n```"))
+        self.assertProblem("wiki/나.md: [[없는 페이지]]")
+        self.assertProblem("wiki/index.md: wiki/나.md가 목차에 없습니다")
+        self.assertFalse(any("코드 안은 무시" in p for p in self.problems()))
+
+    def test_norm_needs_approval_and_stays_short(self):
+        self.write("wiki/index.md", "- [[가]]\n- [[규칙]]\n")
+        self.write("norms/규칙.md", PAGE.format(title="규칙", sources="wiki/가.md", body="본문"))
+        self.assertProblem("norms/규칙.md: frontmatter에 approved_by가 없습니다")
+        self.write("norms/규칙.md", NORM.format(title="규칙", sources="wiki/가.md", body="본문"))
+        self.assertEqual(self.problems(), [])
+        self.write("norms/규칙.md", NORM.format(title="규칙", sources="wiki/가.md", body="줄\n" * 81))
+        self.assertProblem("norms/규칙.md: 본문이 81줄")
+
+    def test_duplicate_title_across_folders(self):
+        self.write("norms/가.md", NORM.format(title="가", sources="raw/a.md", body="본문"))
+        self.assertProblem("제목이 wiki/가.md와 겹칩니다")
+
+    def test_cli_exit_code(self):
+        self.assertEqual(lint.main(["--root", str(self.root)]), 0)
+        self.write("wiki/index.md", "")
+        self.assertEqual(lint.main(["--root", str(self.root)]), 1)
+
+
+if __name__ == "__main__":
+    unittest.main()

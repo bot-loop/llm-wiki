@@ -1,0 +1,8 @@
+verify:
+  - python3 tools/lint.py
+  - python3 -m unittest discover -s tests
+protected_paths:
+  - norms/
+  - tools/
+  - tests/
+  - raw/MANIFEST
