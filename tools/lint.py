@@ -664,8 +664,8 @@ def norm_effect(root: Path, text: str, name: str) -> tuple[list[str], list[str]]
     표만 내고 해석하지 않는다. 한쪽이라도 MIN_EFFECT_RUNS건이 안 되면 판단 불가로 적는다.
     읽지 못한 행이 있으면 표 없이 그 행들을 돌려준다.
     """
-    lines = text.splitlines()
-    header = lines[0].split("\t") if lines else []
+    lines = text.removeprefix("\ufeff").splitlines()  # 표 도구가 붙이는 BOM
+    header = [cell.strip() for cell in lines[0].split("\t")] if lines else []
     missing = [column for column in EFFECT_COLUMNS if column not in header]
     if missing:
         return [], [f"{name}:1: 머리줄에 {', '.join(missing)} 열이 없습니다"]

@@ -431,6 +431,17 @@ class LintTest(unittest.TestCase):
             (["norms/배포 절차.md: 들어간 실행 8건 published 13% 평균 시도 1.0, 빠진 실행 8건 published 63% 평균 시도 1.0 (승인 2026-12-08)"], []),
         )
 
+    def test_norm_effect_reads_bom_and_padded_header(self):
+        # 표 도구가 저장한 TSV는 BOM이 붙거나 머리줄 칸에 공백이 남을 수 있다.
+        self.write("norms/배포 절차.md", NORM.format(title="배포 절차", sources="wiki/가.md", body="본문"))
+        body = "".join(f"배포 절차.md\t0\tpublished\t1\n" for _ in range(2))
+        expected = (["norms/배포 절차.md: 판단 불가 (들어간 실행 2건, 빠진 실행 0건. 각 5건 이상일 때만 비교합니다) (승인 2026-12-08)"], [])
+        for header in ("\ufeffpage\tdropped\toutcome\tattempts\n", "page \t dropped\toutcome\tattempts \n"):
+            self.assertEqual(lint.norm_effect(self.root, header + body, "runs.tsv"), expected)
+        listed = self.root / "runs.tsv"
+        listed.write_text("page\tdropped\toutcome\tattempts\n" + body, encoding="utf-8-sig")
+        self.assertEqual(lint.main(["--root", str(self.root), "--norm-effect", str(listed)]), 0)
+
     def test_norm_effect_rejects_unknown_outcome(self):
         # 팩토리의 실행 결과 값이 아닌 outcome은 실패로 세지 않고 읽지 못한 행으로 알린다. 좋은 행이 있어도 표를 내지 않는다.
         self.write("norms/배포 절차.md", NORM.format(title="배포 절차", sources="wiki/가.md", body="본문"))
