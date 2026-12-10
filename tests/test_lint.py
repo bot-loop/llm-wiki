@@ -375,6 +375,15 @@ class LintTest(unittest.TestCase):
         self.assertTrue(any(f"합이 {total}바이트입니다" in line for line in lint.co_trigger(self.root, total - 1)))
         self.assertFalse(any("합이" in line for line in lint.co_trigger(self.root, total)))
 
+    def test_co_trigger_reports_composed_titles(self):
+        # 파일 이름의 자모가 풀려 있어도(NFD) 제목은 조합형으로 적는다. 구조 검사는 이름을 따로 알린다.
+        for title in ("배포", "배포 절차"):
+            self.write(unicodedata.normalize("NFD", f"norms/{title}.md"), NORM.format(title=title, sources="wiki/가.md", body="본문"))
+        self.assertEqual(
+            lint.co_trigger(self.root, 8000),
+            ["norms/배포 절차.md: 제목에 규범 「배포」의 제목이 들어 있어 이 규범이 들어가는 일감에는 norms/배포.md도 함께 들어갑니다"],
+        )
+
     def test_co_trigger_budget_zero_or_less_is_unlimited(self):
         # 팩토리는 MaxBytes > 0일 때만 상한을 건다. 0 이하는 무제한이라 예산 줄을 내지 않는다.
         for title in ("배포", "배포 절차"):
@@ -419,6 +428,18 @@ class LintTest(unittest.TestCase):
         self.assertEqual(lint.main(["--root", str(self.root), "--norm-effect", str(listed)]), 0)
         with mock.patch("sys.stdin", io.StringIO("page\tdropped\n")):
             self.assertEqual(lint.main(["--root", str(self.root), "--norm-effect", "-"]), 1)
+
+    def test_norm_effect_needs_enough_runs_on_both_sides(self):
+        # 한쪽이라도 5건이 안 되면 판단 불가다. page의 풀린 자모(NFD)는 조합형으로 맞춰 견준다.
+        self.write("norms/배포 절차.md", NORM.format(title="배포 절차", sources="wiki/가.md", body="본문"))
+        page = unicodedata.normalize("NFD", "배포 절차.md")
+        for used, dropped in ((6, 2), (2, 6)):
+            rows = ["page\tdropped\toutcome\tattempts"]
+            rows += [f"{page}\t0\tpublished\t1"] * used + [f"{page}\t1\tfailed\t1"] * dropped
+            self.assertEqual(
+                lint.norm_effect(self.root, "\n".join(rows), "runs.tsv"),
+                ([f"norms/배포 절차.md: 판단 불가 (들어간 실행 {used}건, 빠진 실행 {dropped}건. 각 5건 이상일 때만 비교합니다) (승인 2026-12-08)"], []),
+            )
 
     def test_norm_effect_rounds_half_up(self):
         # 정수 퍼센트는 사사오입한다. 8건 중 1건은 12.5%라 13%, 8건 중 5건은 62.5%라 63%다.
@@ -602,6 +623,42 @@ class LintTest(unittest.TestCase):
         page("가", "raw/2026-12-08-a.md", "검증을 돌리지 못한 단계는 통과로 적지 않고 돌리지 못했다고 적는다.", "돌리지 못한 검증은 통과로 적지 않는다.")
         self.assertEqual(lint.candidates(self.root), ([], []))
         self.assertEqual(lint.main(["--root", str(self.root), "--candidates"]), 0)
+
+    def test_conflicts_keeps_items_of_exactly_80_characters(self):
+        self.write("wiki/가.md", PAGE.format(title="가", sources="raw/2026-12-08-a.md", body="## 어긋나는 것\n\n- " + "가" * 80))
+        self.assertEqual(lint.conflicts(self.root)[0], ["wiki/가.md: 어긋나는 것: " + "가" * 80])
+
+    def test_candidates_boundaries(self):
+        self.write("raw/2026-12-08-b.md", "다른 원본")
+        lint.add_raw(self.root)
+
+        def page(title, source, item):
+            self.write(f"wiki/{title}.md", PAGE.format(title=title, sources=source, body=f"## 규범 후보\n\n- {item}\n"))
+
+        # 2글자 조각 겹침이 기준값(0.25)과 같으면 묶는다: 가나다라마바와 가나다사아자는 조각 8개 가운데 2개가 같다.
+        page("가", "raw/2026-12-08-a.md", "가나다라마바")
+        page("나", "raw/2026-12-08-b.md", "가나다사아자")
+        self.assertEqual(len(lint.candidates(self.root)[0]), 1)
+        # 대소문자만 다른 후보는 같은 후보다.
+        page("가", "raw/2026-12-08-a.md", "DEPLOY GATE")
+        page("나", "raw/2026-12-08-b.md", "deploy gate")
+        self.assertEqual(len(lint.candidates(self.root)[0]), 1)
+        # 세 페이지 묶음은 어느 두 페이지의 근거가 겹치지 않으면 서로 다른 원본에서 나온 것이다.
+        page("나", "raw/2026-12-08-a.md", "DEPLOY GATE")
+        page("다", "raw/2026-12-08-b.md", "DEPLOY GATE")
+        self.assertEqual(
+            lint.candidates(self.root),
+            (["wiki/가.md, wiki/나.md, wiki/다.md: 비슷한 규범 후보 3건이 서로 다른 원본에서 나왔습니다. 규범으로 올릴지 사람이 보세요: DEPLOY GATE"], []),
+        )
+
+    def test_similar_pages_body_boundary(self):
+        # 3글자 조각 겹침이 기준값(0.3)과 같으면 적는다: 두 본문의 조각 10개 가운데 3개가 같다.
+        self.write("wiki/알파.md", PAGE.format(title="알파", sources="raw/2026-12-08-a.md", body="abcdefgh"))
+        self.write("wiki/베타.md", PAGE.format(title="베타", sources="raw/2026-12-08-a.md", body="abcdexyzw"))
+        self.assertEqual(
+            lint.similar_pages(self.root),
+            ["wiki/베타.md: wiki/알파.md와 본문이 비슷합니다 (3글자 조각 겹침 0.30). 한 주제면 합치거나 superseded_by로 대체 표시를 하세요"],
+        )
 
     def test_compression_lists_pages_longer_than_their_sources(self):
         # 원본 raw/2026-12-08-a.md는 「원본」 6바이트다. 파일 전체의 바이트로 센다.
