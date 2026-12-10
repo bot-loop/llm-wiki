@@ -519,6 +519,27 @@ class LintTest(unittest.TestCase):
         self.assertEqual(lint.compression(self.root)[0], [])
         self.assertEqual(lint.main(["--root", str(self.root), "--compression"]), 0)
 
+    def test_similar_pages_lists_near_duplicate_pages(self):
+        body = "\n".join(f"- {n}번째 실행에서 검증 명령이 {n * 7}초 걸렸고 재작업은 {n % 3}번이었다." for n in range(1, 11))
+        self.write("wiki/배포 기록.md", PAGE.format(title="배포 기록", sources="raw/2026-12-08-a.md", body=body))
+        self.write("wiki/가.md", PAGE.format(title="가", sources="raw/2026-12-08-a.md", body="원본을 요약한 다른 주제의 글"))
+        self.write("wiki/index.md", "# 목차\n- [[가]]\n- [[배포 기록]]\n")
+        self.assertEqual(lint.similar_pages(self.root), [])
+        self.assertEqual(lint.main(["--root", str(self.root), "--similar"]), 0)
+        # 몇 줄만 바꿔 다시 쓴 페이지와 제목이 거의 같은 페이지
+        copy = body.replace("1번째", "첫").replace("2번째", "둘째")
+        self.write("wiki/배포 기록 정리.md", PAGE.format(title="배포 기록 정리", sources="raw/2026-12-08-a.md", body=copy))
+        self.write("norms/배포 기록들.md", NORM.format(title="배포 기록들", sources="wiki/가.md", body="본문"))
+        found = lint.similar_pages(self.root)
+        self.assertEqual(len(found), 2, found)
+        self.assertTrue(found[0].startswith("norms/배포 기록들.md: wiki/배포 기록.md와 제목이 비슷합니다 (비율 0.91). 같은 주제인지 확인하세요"), found)
+        self.assertTrue(found[1].startswith("wiki/배포 기록 정리.md: wiki/배포 기록.md와 본문이 비슷합니다 (3글자 조각 겹침 0."), found)
+        self.assertTrue(found[1].endswith("). 한 주제면 합치거나 superseded_by로 대체 표시를 하세요"), found)
+        self.assertEqual(lint.main(["--root", str(self.root), "--similar"]), 1)
+        # 대체된 페이지는 보지 않는다.
+        self.write("wiki/배포 기록 정리.md", PAGE.format(title="배포 기록 정리", sources="raw/2026-12-08-a.md", body=copy).replace("updated:", "superseded_by: 배포 기록\nupdated:", 1))
+        self.assertEqual([line.split(":")[0] for line in lint.similar_pages(self.root)], ["norms/배포 기록들.md"])
+
     def test_superseded_page(self):
         old = "---\ntitle: 옛\nsources: [raw/2026-12-08-a.md]\nupdated: 2026-12-08\nsuperseded_by: {by}\n---\n본문\n"
         self.write("wiki/옛.md", old.format(by="가"))
