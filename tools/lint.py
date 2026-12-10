@@ -48,6 +48,8 @@ TASK_HEADINGS = ("완료 조건", "acceptance criteria")
 MIN_NORM_TITLE = 2
 # --norm-effect가 받는 TSV의 열. ontology의 context 객체(page, dropped)와 run 객체(outcome, attempts)의 속성 이름이다.
 EFFECT_COLUMNS = ("page", "dropped", "outcome", "attempts")
+# software-factory의 실행 결과 값 (internal/core/core.go의 Outcome 상수). 다른 값은 오타일 수 있어 실패로 세지 않는다.
+OUTCOMES = ("published", "skipped", "waiting", "no_change", "escalated", "blocked", "failed", "interrupted")
 MIN_EFFECT_RUNS = 5
 
 LINK = re.compile(r"\[\[([^\]|#]+)")
@@ -667,6 +669,8 @@ def norm_effect(root: Path, text: str, name: str) -> tuple[list[str], list[str]]
             problems.append(f"{name}:{n}: dropped는 0이나 1이어야 합니다: {dropped!r}")
         elif not (attempts.isascii() and attempts.isdigit() and int(attempts) >= 1):
             problems.append(f"{name}:{n}: attempts는 1 이상의 정수여야 합니다: {attempts!r}")
+        elif outcome not in OUTCOMES:
+            problems.append(f"{name}:{n}: outcome은 {', '.join(OUTCOMES)} 가운데 하나여야 합니다: {outcome!r}")
         else:
             runs.setdefault(nfc(page), {"0": [], "1": []})[dropped].append((outcome == "published", int(attempts)))
     if problems:

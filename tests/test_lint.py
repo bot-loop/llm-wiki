@@ -383,6 +383,24 @@ class LintTest(unittest.TestCase):
         with mock.patch("sys.stdin", io.StringIO("page\tdropped\n")):
             self.assertEqual(lint.main(["--root", str(self.root), "--norm-effect", "-"]), 1)
 
+    def test_norm_effect_rejects_unknown_outcome(self):
+        # 팩토리의 실행 결과 값이 아닌 outcome은 실패로 세지 않고 읽지 못한 행으로 알린다. 좋은 행이 있어도 표를 내지 않는다.
+        self.write("norms/배포 절차.md", NORM.format(title="배포 절차", sources="wiki/가.md", body="본문"))
+        rows = ["page\tdropped\toutcome\tattempts"]
+        rows += [f"배포 절차.md\t{d}\t{o}\t1" for d in "01" for o in ("published", "skipped", "waiting", "no_change", "escalated", "blocked", "failed", "interrupted")]
+        self.assertEqual(lint.norm_effect(self.root, "\n".join(rows), "runs.tsv")[1], [])
+        rows += ["배포 절차.md\t1\tPublished\t1", "배포 절차.md\t1\tpublish\t1"]
+        self.assertEqual(
+            lint.norm_effect(self.root, "\n".join(rows), "runs.tsv"),
+            (
+                [],
+                [
+                    "runs.tsv:18: outcome은 published, skipped, waiting, no_change, escalated, blocked, failed, interrupted 가운데 하나여야 합니다: 'Published'",
+                    "runs.tsv:19: outcome은 published, skipped, waiting, no_change, escalated, blocked, failed, interrupted 가운데 하나여야 합니다: 'publish'",
+                ],
+            ),
+        )
+
     def test_overdue_lists_pages_past_their_review_date(self):
         def page(path, template, title, review, extra=""):
             text = template.format(title=title, sources="raw/2026-12-08-a.md", body="본문")
