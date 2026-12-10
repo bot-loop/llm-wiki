@@ -519,6 +519,30 @@ class LintTest(unittest.TestCase):
         self.assertEqual(lint.compression(self.root)[0], [])
         self.assertEqual(lint.main(["--root", str(self.root), "--compression"]), 0)
 
+    def test_compression_skips_missing_and_empty_sources(self):
+        # 없는 근거와 0바이트 근거는 비율의 분모가 되지 못해 셈에서 뺀다. 모두 그런 페이지는 건너뛴다.
+        self.write("raw/2026-12-08-e.md", "")
+        lint.add_raw(self.root)
+        self.write("wiki/가.md", PAGE.format(title="가", sources="raw/2026-12-08-e.md", body="본문"))
+        self.assertEqual(lint.compression(self.root), ([], "wiki/: 관찰 페이지 0개 합 0바이트, 근거 원본 0개 합 0바이트 (비율 0.00)"))
+        self.assertEqual(lint.main(["--root", str(self.root), "--compression"]), 0)
+        self.write("wiki/가.md", PAGE.format(title="가", sources="raw/2026-12-08-a.md, raw/2026-12-08-e.md, raw/없음.md", body="본문"))
+        size = len((self.root / "wiki/가.md").read_bytes())
+        self.assertEqual(
+            lint.compression(self.root),
+            (
+                [f"wiki/가.md: 페이지가 {size}바이트로 근거 원본 합(6바이트)보다 큽니다 (비율 {size / 6:.2f}). 요약이 원본보다 길면 줄이세요"],
+                f"wiki/: 관찰 페이지 1개 합 {size}바이트, 근거 원본 1개 합 6바이트 (비율 {size / 6:.2f})",
+            ),
+        )
+        # 페이지가 근거 원본 합과 같으면 넘지 않은 것이다.
+        self.write("wiki/가.md", PAGE.format(title="가", sources="raw/2026-12-08-c.md", body="본문"))
+        size = len((self.root / "wiki/가.md").read_bytes())
+        self.write("raw/2026-12-08-c.md", "x" * size)
+        self.assertEqual(lint.compression(self.root)[0], [])
+        self.write("raw/2026-12-08-c.md", "x" * (size - 1))
+        self.assertEqual(len(lint.compression(self.root)[0]), 1)
+
     def test_similar_pages_lists_near_duplicate_pages(self):
         body = "\n".join(f"- {n}번째 실행에서 검증 명령이 {n * 7}초 걸렸고 재작업은 {n % 3}번이었다." for n in range(1, 11))
         self.write("wiki/배포 기록.md", PAGE.format(title="배포 기록", sources="raw/2026-12-08-a.md", body=body))

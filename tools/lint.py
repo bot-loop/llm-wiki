@@ -572,9 +572,10 @@ def compression(root: Path) -> tuple[list[str], str]:
             meta, _ = read_page(path)
         except FrontmatterError:
             continue  # 목차이거나, 머리말 문제는 check가 알린다
-        present = [src for src in meta.get("sources", []) if (root / src).is_file()]
+        # 없는 근거는 check가 알린다. 0바이트 원본은 비율의 분모가 되지 못해 없는 근거처럼 뺀다.
+        present = [src for src in meta.get("sources", []) if (root / src).is_file() and (root / src).stat().st_size]
         if "superseded_by" in meta or not present:
-            continue  # 없는 근거는 check가 알린다
+            continue
         size = len(path.read_bytes())
         raw = sum(len((root / src).read_bytes()) for src in present)
         pages, page_bytes = pages + 1, page_bytes + size
