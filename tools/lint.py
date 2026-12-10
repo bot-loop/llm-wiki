@@ -23,6 +23,9 @@ RULE_DOCS = ("README.md", "AGENTS.md")
 RUNS = "norms/runs/"
 RAW_EXEMPT = {"MANIFEST", "README.md"}
 MAX_LINES = {"wiki": 200, "norms": 80}
+# software-factory는 규범 파일을 머리말까지 통째로 이어 붙이고, 합이 memory.max_bytes를 넘게 하는 규범은 지시에서 뺀다
+# (internal/localmd/memory.go의 Context). 4000바이트는 README가 권하는 max_bytes 8000에 규범 둘이 함께 들어가는 크기다.
+MAX_NORM_BYTES = 4000
 REQUIRED = {"wiki": {"title", "sources", "updated"}, "norms": {"title", "sources", "updated", "approved_by", "approved_on"}}
 # superseded_by: 다른 페이지가 이 페이지를 대신하게 됐을 때 적는다. 값은 대신하는 페이지의 제목이다.
 # old_terms: 옛 기록이라 그대로 두는 퇴역 용어를 적는다. 적은 용어만 이 페이지에서 걸리지 않는다.
@@ -409,6 +412,10 @@ def check(root: Path) -> list[str]:
             lines = body.strip().count("\n") + 1
             if lines > MAX_LINES[kind]:
                 problems.append(f"{rel}: 본문이 {lines}줄입니다 (상한 {MAX_LINES[kind]}줄). 나누거나 줄이세요")
+            if kind == "norms" and "superseded_by" not in meta:
+                size = len(path.read_bytes())
+                if size > MAX_NORM_BYTES:
+                    problems.append(f"{rel}: 파일이 {size}바이트입니다 (상한 {MAX_NORM_BYTES}바이트). software-factory의 문맥 상한(max_bytes)을 넘겨 지시에서 빠질 수 있습니다. 나누거나 줄이세요")
 
     for title, by in sorted(replaced.items()):
         if by == title or by not in pages:
