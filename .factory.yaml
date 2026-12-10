@@ -6,6 +6,8 @@ checks:
     run: python3 tools/lint.py --uncited
   - name: 승인 뒤에 근거가 바뀐 규범
     run: python3 tools/lint.py --stale-norms
+  - name: 재확인 기한이 지난 페이지
+    run: python3 tools/lint.py --overdue
 protected_paths:
   - norms/
   - tools/

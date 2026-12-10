@@ -383,6 +383,34 @@ class LintTest(unittest.TestCase):
         with mock.patch("sys.stdin", io.StringIO("page\tdropped\n")):
             self.assertEqual(lint.main(["--root", str(self.root), "--norm-effect", "-"]), 1)
 
+    def test_overdue_lists_pages_past_their_review_date(self):
+        def page(path, template, title, review, extra=""):
+            text = template.format(title=title, sources="raw/2026-12-08-a.md", body="본문")
+            self.write(path, text.replace("updated:", f"review_after: {review}\n{extra}updated:", 1))
+
+        page("wiki/가.md", PAGE, "가", "2026-12-10")
+        page("norms/규칙.md", NORM, "규칙", "2027-03-01")
+        page("wiki/나.md", PAGE, "나", "2026-01-01", "superseded_by: 가\n")
+        self.write("wiki/index.md", "# 목차\n- [[가]]\n- [[나]]\n- [[규칙]]\n")
+        # review_after는 선택 키이고 다른 날짜 키처럼 검사한다.
+        self.assertEqual(self.problems(), [])
+        today = lint.datetime.date(2026, 12, 10)
+        self.assertEqual(lint.overdue(self.root, lint.datetime.date(2026, 12, 9)), [])
+        self.assertEqual(
+            lint.overdue(self.root, today),
+            ["wiki/가.md: 재확인 기한(2026-12-10)이 지났습니다. 원본과 바깥 사정이 바뀌었는지 다시 확인하고 review_after를 새 날짜로 고치세요"],
+        )
+        self.assertEqual(len(lint.overdue(self.root, lint.datetime.date(2027, 3, 1))), 2)
+        page("wiki/가.md", PAGE, "가", "2026-02-30")
+        self.assertProblem("wiki/가.md: review_after가 달력에 없는 날짜입니다")
+        self.assertEqual(lint.overdue(self.root, today), [])
+        # 명령줄은 오늘 날짜로 본다.
+        page("wiki/가.md", PAGE, "가", "2000-01-01")
+        self.assertEqual(lint.main(["--root", str(self.root), "--overdue"]), 1)
+        self.write("wiki/가.md", PAGE.format(title="가", sources="raw/2026-12-08-a.md", body="본문"))
+        self.write("norms/규칙.md", NORM.format(title="규칙", sources="raw/2026-12-08-a.md", body="본문"))
+        self.assertEqual(lint.main(["--root", str(self.root), "--overdue"]), 0)
+
     def test_superseded_page(self):
         old = "---\ntitle: 옛\nsources: [raw/2026-12-08-a.md]\nupdated: 2026-12-08\nsuperseded_by: {by}\n---\n본문\n"
         self.write("wiki/옛.md", old.format(by="가"))
