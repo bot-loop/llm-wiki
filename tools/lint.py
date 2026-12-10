@@ -30,6 +30,10 @@ OPTIONAL = {"superseded_by", "old_terms"}
 LIST_KEYS = {"sources", "old_terms"}
 DATE_KEYS = {"updated", "approved_on"}
 SOURCE_PREFIX = {"wiki": ("raw/",), "norms": ("raw/", "wiki/")}
+# software-factory는 규범의 제목이 일감 글에 그대로 나올 때 그 규범을 지시에 넣는다 (internal/localmd/memory.go의 Context).
+# 일감에는 이 절 제목 가운데 하나가 꼭 있고 (internal/pipeline/prompts.go의 SpecProblem), 두 글자 미만인 제목은 건너뛴다.
+TASK_HEADINGS = ("완료 조건", "acceptance criteria")
+MIN_NORM_TITLE = 2
 
 LINK = re.compile(r"\[\[([^\]|#]+)")
 DATE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
@@ -351,6 +355,10 @@ def check(root: Path) -> list[str]:
                 pages[title] = rel
                 if "superseded_by" in meta:
                     replaced[title] = meta["superseded_by"]
+                elif kind == "norms" and len(title) < MIN_NORM_TITLE:
+                    problems.append(f"{rel}: 제목이 {MIN_NORM_TITLE}글자보다 짧아 software-factory가 어느 일감의 지시에도 넣지 않습니다. 일감 글에 나올 낱말로 바꾸세요")
+                elif kind == "norms" and any(title.lower() in heading for heading in TASK_HEADINGS):
+                    problems.append(f"{rel}: 제목 {title!r}은 일감마다 있는 절 제목에 들어 있어 software-factory가 모든 일감의 지시에 넣습니다. 이 규범이 필요한 일감에만 나올 낱말로 바꾸세요")
             sources = cited[rel] = meta.get("sources", [])
             if "sources" in meta and not sources:
                 problems.append(f"{rel}: sources가 비어 있습니다. 근거 없는 페이지는 두지 않습니다")

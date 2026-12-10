@@ -214,6 +214,27 @@ class LintTest(unittest.TestCase):
         self.write("norms/규칙.md", NORM.format(title="규칙", sources="wiki/가.md", body="줄\n" * 81))
         self.assertProblem("norms/규칙.md: 본문이 81줄")
 
+    def test_norm_title_reaches_the_right_tasks(self):
+        # software-factory는 규범의 제목이 일감 글에 나올 때만 그 규범을 지시에 넣는다.
+        for title, part in (
+            ("완료 조건", "모든 일감의 지시에 넣습니다"),
+            ("조건", "모든 일감의 지시에 넣습니다"),
+            ("Criteria", "모든 일감의 지시에 넣습니다"),
+            ("나", "어느 일감의 지시에도 넣지 않습니다"),
+        ):
+            path = self.root / f"norms/{title}.md"
+            path.write_text(NORM.format(title=title, sources="raw/2026-12-08-a.md", body="본문"), encoding="utf-8")
+            self.write("wiki/index.md", f"# 목차\n- [[가]]\n- [[{title}]]\n")
+            found = [p for p in self.problems() if p.startswith(f"norms/{title}.md")]
+            self.assertEqual(len(found), 1, found)
+            self.assertIn(part, found[0])
+            path.unlink()
+        # 대체된 규범은 문맥에 들어가지 않으므로 보지 않는다. 관찰 페이지(wiki/가.md)도 대상이 아니다.
+        self.write("norms/조건.md", NORM.format(title="조건", sources="raw/2026-12-08-a.md", body="본문").replace("---\n본문", "superseded_by: 배포 조건\n---\n본문"))
+        self.write("norms/배포 조건.md", NORM.format(title="배포 조건", sources="raw/2026-12-08-a.md", body="[[조건]]을 대신한다"))
+        self.write("wiki/index.md", "# 목차\n- [[가]]\n- [[조건]]\n- [[배포 조건]]\n")
+        self.assertEqual(self.problems(), [])
+
     def test_superseded_page(self):
         old = "---\ntitle: 옛\nsources: [raw/2026-12-08-a.md]\nupdated: 2026-12-08\nsuperseded_by: {by}\n---\n본문\n"
         self.write("wiki/옛.md", old.format(by="가"))
