@@ -420,6 +420,17 @@ class LintTest(unittest.TestCase):
         with mock.patch("sys.stdin", io.StringIO("page\tdropped\n")):
             self.assertEqual(lint.main(["--root", str(self.root), "--norm-effect", "-"]), 1)
 
+    def test_norm_effect_rounds_half_up(self):
+        # 정수 퍼센트는 사사오입한다. 8건 중 1건은 12.5%라 13%, 8건 중 5건은 62.5%라 63%다.
+        self.write("norms/배포 절차.md", NORM.format(title="배포 절차", sources="wiki/가.md", body="본문"))
+        rows = ["page\tdropped\toutcome\tattempts"]
+        rows += [f"배포 절차.md\t0\t{'published' if i < 1 else 'failed'}\t1" for i in range(8)]
+        rows += [f"배포 절차.md\t1\t{'published' if i < 5 else 'failed'}\t1" for i in range(8)]
+        self.assertEqual(
+            lint.norm_effect(self.root, "\n".join(rows), "runs.tsv"),
+            (["norms/배포 절차.md: 들어간 실행 8건 published 13% 평균 시도 1.0, 빠진 실행 8건 published 63% 평균 시도 1.0 (승인 2026-12-08)"], []),
+        )
+
     def test_norm_effect_rejects_unknown_outcome(self):
         # 팩토리의 실행 결과 값이 아닌 outcome은 실패로 세지 않고 읽지 못한 행으로 알린다. 좋은 행이 있어도 표를 내지 않는다.
         self.write("norms/배포 절차.md", NORM.format(title="배포 절차", sources="wiki/가.md", body="본문"))

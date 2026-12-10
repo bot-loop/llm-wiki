@@ -692,7 +692,8 @@ def norm_effect(root: Path, text: str, name: str) -> tuple[list[str], list[str]]
         return [], problems
 
     def summary(results: list[tuple[bool, int]]) -> str:
-        published = round(100 * sum(ok for ok, _ in results) / len(results))
+        # 사사오입. round()는 12.5를 12로 내리는 은행가 반올림이다. 정수로 셈해 부동소수 오차를 피한다.
+        published = (200 * sum(ok for ok, _ in results) + len(results)) // (2 * len(results))
         return f"{len(results)}건 published {published}% 평균 시도 {sum(n for _, n in results) / len(results):.1f}"
 
     report: list[str] = []
