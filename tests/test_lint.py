@@ -375,6 +375,15 @@ class LintTest(unittest.TestCase):
         self.assertTrue(any(f"합이 {total}바이트입니다" in line for line in lint.co_trigger(self.root, total - 1)))
         self.assertFalse(any("합이" in line for line in lint.co_trigger(self.root, total)))
 
+    def test_co_trigger_budget_zero_or_less_is_unlimited(self):
+        # 팩토리는 MaxBytes > 0일 때만 상한을 건다. 0 이하는 무제한이라 예산 줄을 내지 않는다.
+        for title in ("배포", "배포 절차"):
+            self.write(f"norms/{title}.md", NORM.format(title=title, sources="wiki/가.md", body="본문"))
+        pair = "norms/배포 절차.md: 제목에 규범 「배포」의 제목이 들어 있어 이 규범이 들어가는 일감에는 norms/배포.md도 함께 들어갑니다"
+        for budget in (0, -1):
+            self.assertEqual(lint.co_trigger(self.root, budget), [pair])
+        self.assertEqual(len(lint.co_trigger(self.root, 1)), 2)
+
     def test_norm_effect_compares_runs_with_and_without_the_norm(self):
         self.write("norms/배포 절차.md", NORM.format(title="배포 절차", sources="wiki/가.md", body="본문"))
         self.write("norms/코드 리뷰.md", NORM.format(title="코드 리뷰", sources="wiki/가.md", body="본문"))

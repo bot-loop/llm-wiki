@@ -647,7 +647,7 @@ def co_trigger(root: Path, max_bytes: int) -> list[str]:
         for other in inside:
             found.append(f"norms/{title}.md: 제목에 규범 「{other}」의 제목이 들어 있어 이 규범이 들어가는 일감에는 norms/{other}.md도 함께 들어갑니다")
         total = sizes[title] + sum(sizes[other] for other in inside)
-        if inside and total > max_bytes:
+        if inside and 0 < max_bytes < total:  # 팩토리는 MaxBytes가 0 이하이면 상한을 걸지 않는다
             together = ", ".join(f"norms/{other}.md" for other in inside)
             found.append(f"norms/{title}.md: 이 규범이 들어가는 일감에 함께 들어가는 규범({together})과 합이 {total}바이트입니다 (예산 {max_bytes}바이트). software-factory가 이름순으로 담다가 넘는 규범을 지시에서 뺍니다")
     return found
