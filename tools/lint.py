@@ -393,10 +393,10 @@ def overdue(root: Path, today: datetime.date) -> list[str]:
                 continue  # 목차이거나, 머리말 문제는 check가 알린다
             if "superseded_by" in meta:
                 continue  # 대체된 페이지는 문맥과 목차의 유효한 페이지가 아니다
-            try:
-                due = datetime.date.fromisoformat(meta.get("review_after", ""))
-            except ValueError:
-                continue  # 키가 없거나, 날짜 문제는 check가 알린다
+            due = meta.get("review_after", "")
+            if not (DATE.match(due) and on_calendar(due)):
+                continue  # 키가 없거나, 날짜 문제는 check가 알린다. fromisoformat은 20261201 같은 모양도 읽는다
+            due = datetime.date.fromisoformat(due)
             if due <= today:
                 rel = nfc(path.relative_to(root).as_posix())
                 found.append(f"{rel}: 재확인 기한({due})이 지났습니다. 원본과 바깥 사정이 바뀌었는지 다시 확인하고 review_after를 새 날짜로 고치세요")

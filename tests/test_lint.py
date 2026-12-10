@@ -466,6 +466,13 @@ class LintTest(unittest.TestCase):
         self.write("norms/규칙.md", NORM.format(title="규칙", sources="raw/2026-12-08-a.md", body="본문"))
         self.assertEqual(lint.main(["--root", str(self.root), "--overdue"]), 0)
 
+    def test_overdue_reads_only_yyyy_mm_dd(self):
+        # 구조 검사가 거절하는 날짜 모양(20261201, 2026-W49-1)은 기한으로 세지 않는다. 파이썬 3.11부터 fromisoformat은 둘 다 읽는다.
+        for review in ("20261201", "2026-W49-1"):
+            self.write("wiki/가.md", PAGE.format(title="가", sources="raw/2026-12-08-a.md", body="본문").replace("updated:", f"review_after: {review}\nupdated:", 1))
+            self.assertProblem(f"wiki/가.md: review_after는 YYYY-MM-DD여야 합니다: '{review}'")
+            self.assertEqual(lint.overdue(self.root, lint.datetime.date(2026, 12, 10)), [])
+
     def test_weak_norms_lists_norms_resting_only_on_weakly_read_sources(self):
         self.write("raw/2026-12-08-b.md", "다른 원본")
         lint.add_raw(self.root)
