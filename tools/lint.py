@@ -82,6 +82,15 @@ def nfc(text: str) -> str:
     return unicodedata.normalize("NFC", text)
 
 
+def go_lower(text: str) -> str:
+    """software-factory가 제목을 견줄 때 쓰는 Go strings.ToLower와 같은 소문자.
+
+    Go는 글자마다 한 글자로 바꾼다. 파이썬 lower()는 İ(U+0130)를 두 글자로, 낱말 끝 Σ를 ς로 바꾼다.
+    Go 1.27과 파이썬 3.14를 모든 코드 포인트에서 견주면 이 방식과 다른 글자는 Unicode 17에서 새로 생긴 28자뿐이다.
+    """
+    return "".join("i" if c == "İ" else c.lower() for c in text)
+
+
 class FrontmatterError(ValueError):
     pass
 
@@ -632,7 +641,7 @@ def co_trigger(root: Path, max_bytes: int) -> list[str]:
         sizes[title] = len(f"## {path.name}\n\n{text}\n\n".encode("utf-8"))
     found: list[str] = []
     for title in sorted(sizes):
-        inside = [other for other in sorted(sizes) if other != title and other.lower() in title.lower()]
+        inside = [other for other in sorted(sizes) if other != title and go_lower(other) in go_lower(title)]
         for other in inside:
             found.append(f"norms/{title}.md: 제목에 규범 「{other}」의 제목이 들어 있어 이 규범이 들어가는 일감에는 norms/{other}.md도 함께 들어갑니다")
         total = sizes[title] + sum(sizes[other] for other in inside)

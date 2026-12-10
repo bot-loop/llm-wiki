@@ -347,6 +347,20 @@ class LintTest(unittest.TestCase):
         norm("배")
         self.assertEqual(lint.co_trigger(self.root, 10), [])
 
+    def test_co_trigger_lowercases_like_go(self):
+        # 팩토리는 Go strings.ToLower로 글자마다 소문자로 바꾼다. İ는 i가 되고 낱말 끝 Σ도 σ가 된다.
+        # software-factory Memory.Context로 확인: 일감 「İzmir 배포 작업」에 izmir.md와 İzmir 배포.md가 함께 들어간다.
+        for short_title, long_title in (("izmir", "İzmir 배포"), ("ΟΔΟΣ", "οδοσ 배포")):
+            for title in (short_title, long_title):
+                self.write(f"norms/{title}.md", NORM.format(title=title, sources="wiki/가.md", body="본문"))
+            self.assertEqual(
+                lint.co_trigger(self.root, 8000),
+                [f"norms/{long_title}.md: 제목에 규범 「{short_title}」의 제목이 들어 있어 이 규범이 들어가는 일감에는 norms/{short_title}.md도 함께 들어갑니다"],
+            )
+            for title in (short_title, long_title):
+                (self.root / f"norms/{title}.md").unlink()
+        self.assertEqual(lint.go_lower("İzmir ΟΔΟΣ API"), "izmir οδοσ api")
+
     def test_norm_effect_compares_runs_with_and_without_the_norm(self):
         self.write("norms/배포 절차.md", NORM.format(title="배포 절차", sources="wiki/가.md", body="본문"))
         self.write("norms/코드 리뷰.md", NORM.format(title="코드 리뷰", sources="wiki/가.md", body="본문"))
