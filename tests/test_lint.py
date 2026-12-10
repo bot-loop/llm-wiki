@@ -309,6 +309,44 @@ class LintTest(unittest.TestCase):
         with mock.patch("sys.stdin", io.StringIO("")):
             self.assertEqual(lint.main(["--root", str(self.root), "--unused-norms", "-"]), 1)
 
+    def test_co_trigger_lists_norms_that_enter_the_same_tasks(self):
+        def norm(title, extra=""):
+            text = NORM.format(title=title, sources="wiki/가.md", body="- 배포 전에 검증 결과를 남긴다.\n" * 10)
+            self.write(f"norms/{title}.md", text.replace("---\n-", f"{extra}---\n-", 1))
+
+        def section(title):
+            # software-factory가 문맥에 붙이는 모양: `## 파일 이름`, 빈 줄, 파일 전체, 빈 줄
+            text = (self.root / f"norms/{title}.md").read_text(encoding="utf-8").strip()
+            return len(f"## {title}.md\n\n{text}\n\n".encode("utf-8"))
+
+        norm("배포")
+        norm("검토")
+        self.assertEqual(lint.co_trigger(self.root, 8000), [])
+        self.assertEqual(lint.main(["--root", str(self.root), "--co-trigger"]), 0)
+        norm("배포 절차")
+        norm("API")
+        norm("api 한도")
+        self.assertEqual(
+            lint.co_trigger(self.root, 8000),
+            [
+                "norms/api 한도.md: 제목에 규범 「API」의 제목이 들어 있어 이 규범이 들어가는 일감에는 norms/API.md도 함께 들어갑니다",
+                "norms/배포 절차.md: 제목에 규범 「배포」의 제목이 들어 있어 이 규범이 들어가는 일감에는 norms/배포.md도 함께 들어갑니다",
+            ],
+        )
+        # 함께 들어가는 묶음의 합이 예산을 넘으면 하나는 빠진다. 크기는 팩토리가 붙이는 머리줄까지 센다.
+        norm("배포 절차 점검")
+        total = section("배포 절차 점검") + section("배포") + section("배포 절차")
+        found = lint.co_trigger(self.root, total - 1)
+        self.assertIn(f"norms/배포 절차 점검.md: 이 규범이 들어가는 일감에 함께 들어가는 규범(norms/배포.md, norms/배포 절차.md)과 합이 {total}바이트입니다 (예산 {total - 1}바이트). software-factory가 이름순으로 담다가 넘는 규범을 지시에서 뺍니다", found)
+        self.assertFalse(any("합이" in line for line in lint.co_trigger(self.root, total)))
+        self.assertEqual(lint.main(["--root", str(self.root), "--co-trigger", "--max-bytes", str(total - 1)]), 1)
+        # 대체된 규범과 두 글자 미만 제목은 팩토리가 넣지 않으므로 보지 않는다.
+        for title in ("배포 절차", "배포 절차 점검", "API", "api 한도"):
+            (self.root / f"norms/{title}.md").unlink()
+        norm("배포 절차", "superseded_by: 배포\n")
+        norm("배")
+        self.assertEqual(lint.co_trigger(self.root, 10), [])
+
     def test_superseded_page(self):
         old = "---\ntitle: 옛\nsources: [raw/2026-12-08-a.md]\nupdated: 2026-12-08\nsuperseded_by: {by}\n---\n본문\n"
         self.write("wiki/옛.md", old.format(by="가"))
