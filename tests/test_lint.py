@@ -235,6 +235,28 @@ class LintTest(unittest.TestCase):
         self.write("wiki/index.md", "# 목차\n- [[가]]\n- [[조건]]\n- [[배포 조건]]\n")
         self.assertEqual(self.problems(), [])
 
+    def test_stale_norms_lists_norms_approved_before_their_source_changed(self):
+        def page(updated):
+            return PAGE.format(title="가", sources="raw/2026-12-08-a.md", body="본문").replace("updated: 2026-12-08", f"updated: {updated}")
+
+        self.write("norms/규칙.md", NORM.format(title="규칙", sources="raw/2026-12-08-a.md, wiki/가.md", body="본문"))
+        self.write("wiki/index.md", "# 목차\n- [[가]]\n- [[규칙]]\n")
+        self.assertEqual(lint.stale_norms(self.root), [])
+        self.assertEqual(lint.main(["--root", str(self.root), "--stale-norms"]), 0)
+        # 관찰 페이지가 승인한 날(2026-12-08) 뒤에 고쳐졌다.
+        self.write("wiki/가.md", page("2026-12-09"))
+        self.assertEqual(lint.stale_norms(self.root), ["norms/규칙.md: 근거 wiki/가.md가 승인한 날(2026-12-08) 뒤인 2026-12-09에 고쳐졌습니다. 규범을 다시 읽고 approved_on을 고치세요"])
+        self.assertEqual(lint.main(["--root", str(self.root), "--stale-norms"]), 1)
+        # 구조 검사는 그대로 통과한다. 관찰 페이지를 고친 에이전트의 검증을 막지 않는다.
+        self.assertEqual(self.problems(), [])
+        # 사람이 다시 읽고 승인한 날을 올리면 풀린다.
+        self.write("norms/규칙.md", NORM.format(title="규칙", sources="wiki/가.md", body="본문").replace("approved_on: 2026-12-08", "approved_on: 2026-12-09"))
+        self.assertEqual(lint.stale_norms(self.root), [])
+        # 대체된 규범은 문맥에 들어가지 않으므로 보지 않는다.
+        self.write("wiki/가.md", page("2026-12-10"))
+        self.write("norms/규칙.md", NORM.format(title="규칙", sources="wiki/가.md", body="본문").replace("---\n본문", "superseded_by: 새 규칙\n---\n본문"))
+        self.assertEqual(lint.stale_norms(self.root), [])
+
     def test_superseded_page(self):
         old = "---\ntitle: 옛\nsources: [raw/2026-12-08-a.md]\nupdated: 2026-12-08\nsuperseded_by: {by}\n---\n본문\n"
         self.write("wiki/옛.md", old.format(by="가"))

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """위키 구조 검사. 글의 내용이 맞는지는 보지 않고, 기계로 확인되는 규칙만 본다.
 
-사용: python3 tools/lint.py [--root 폴더] [--add-raw | --uncited | --collect-runs 폴더]
+사용: python3 tools/lint.py [--root 폴더] [--add-raw | --uncited | --stale-norms | --collect-runs 폴더]
 문제가 있으면 `경로: 사유`를 한 줄씩 적고 1로 끝난다.
 """
 from __future__ import annotations
@@ -288,6 +288,34 @@ def uncited(root: Path) -> list[str]:
     return [name for name in raw_files(root) if name not in cited]
 
 
+def stale_norms(root: Path) -> list[str]:
+    """근거로 삼은 관찰 페이지가 승인한 날 뒤에 고쳐진 규범. 규범이 아직 맞는지 사람이 다시 읽어야 한다.
+
+    구조 검사에 넣지 않는다. 넣으면 에이전트가 관찰 페이지를 고칠 때마다 자기가 풀 수 없는 문제로 검증이 실패한다.
+    """
+    changed: dict[str, str] = {}  # 관찰 페이지의 경로 -> updated
+    for path in sorted((root / "wiki").glob("*.md")):
+        try:
+            meta, _ = read_page(path)
+        except FrontmatterError:
+            continue  # 목차이거나, 머리말 문제는 check가 알린다
+        changed[nfc(path.relative_to(root).as_posix())] = meta.get("updated", "")
+    found: list[str] = []
+    for path in sorted((root / "norms").glob("*.md")):
+        try:
+            meta, _ = read_page(path)
+        except FrontmatterError:
+            continue
+        approved = meta.get("approved_on", "")
+        if "superseded_by" in meta or not DATE.match(approved):
+            continue  # 대체된 규범은 software-factory가 문맥에 넣지 않는다
+        rel = nfc(path.relative_to(root).as_posix())
+        for src in meta.get("sources", []):
+            if DATE.match(changed.get(src, "")) and changed[src] > approved:
+                found.append(f"{rel}: 근거 {src}가 승인한 날({approved}) 뒤인 {changed[src]}에 고쳐졌습니다. 규범을 다시 읽고 approved_on을 고치세요")
+    return found
+
+
 def check(root: Path) -> list[str]:
     problems: list[str] = []
     pages: dict[str, str] = {}   # 제목 -> 경로
@@ -435,6 +463,7 @@ def main(argv: list[str]) -> int:
     parser.add_argument("--root", type=Path, default=Path(__file__).resolve().parent.parent)
     parser.add_argument("--add-raw", action="store_true", help="목록에 없는 원본을 등록한다")
     parser.add_argument("--uncited", action="store_true", help="어느 페이지도 근거로 삼지 않은 원본이 있으면 적고 1로 끝난다")
+    parser.add_argument("--stale-norms", action="store_true", help="근거 관찰 페이지가 승인 뒤에 고쳐진 규범이 있으면 적고 1로 끝난다")
     parser.add_argument("--collect-runs", type=Path, metavar="폴더", help="software-factory의 실행 기록 폴더에서 새 기록을 원본으로 들여온다")
     args = parser.parse_args(argv)
     if args.add_raw or args.collect_runs:
@@ -452,7 +481,7 @@ def main(argv: list[str]) -> int:
         for name in missing:
             print(f"{name}: 이 원본을 근거로 삼은 페이지가 없습니다")
         return 1 if missing else 0
-    problems = check(args.root)
+    problems = stale_norms(args.root) if args.stale_norms else check(args.root)
     for line in problems:
         print(line)
     return 1 if problems else 0
