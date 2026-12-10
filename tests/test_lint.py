@@ -473,6 +473,32 @@ class LintTest(unittest.TestCase):
         self.assertEqual(lint.main(["--root", str(self.root), "--conflicts"]), 1)
         self.assertEqual(lint.section_items(body, "규범 후보"), ["후보"])
 
+    def test_candidates_groups_similar_norm_candidates_across_pages(self):
+        self.write("raw/2026-12-08-b.md", "다른 원본")
+        lint.add_raw(self.root)
+
+        def page(title, source, *items, extra=""):
+            body = "## 규범 후보\n\n" + "".join(f"- {item}\n" for item in items)
+            self.write(f"wiki/{title}.md", PAGE.format(title=title, sources=source, body=body).replace("updated:", f"{extra}updated:", 1))
+
+        page("가", "raw/2026-12-08-a.md", "검증을 돌리지 못한 단계는 통과로 적지 않고 돌리지 못했다고 적는다.", "원본에 비밀값을 넣지 않는다.")
+        page("나", "raw/2026-12-08-b.md", "돌리지 못한 검증은 통과로 적지 않는다.", "푸시와 PR 생성은 에이전트 바깥의 코드가 한다.")
+        page("다", "raw/2026-12-08-a.md, raw/2026-12-08-b.md", "원본에 토큰과 비밀값을 넣지 않는다.")
+        page("라", "raw/2026-12-08-b.md", "원본에 비밀값을 넣지 않는다.", extra="superseded_by: 가\n")
+        ready, rest = lint.candidates(self.root)
+        self.assertEqual(
+            ready,
+            ["wiki/가.md, wiki/나.md: 비슷한 규범 후보 2건이 서로 다른 원본에서 나왔습니다. 규범으로 올릴지 사람이 보세요: 검증을 돌리지 못한 단계는 통과로 적지 않고 돌리지 못했다고 적는다."],
+        )
+        # 근거 원본이 겹치는 두 페이지는 같은 원본을 나눠 요약한 것일 수 있어 두 번으로 세지 않는다. 대체된 페이지는 보지 않는다.
+        self.assertEqual(rest, ["wiki/가.md, wiki/다.md: 비슷한 규범 후보 2건. 근거 원본이 겹쳐 서로 다른 원본으로 세지 않습니다: 원본에 비밀값을 넣지 않는다."])
+        self.assertEqual(lint.main(["--root", str(self.root), "--candidates"]), 1)
+        # 같은 페이지 안의 후보끼리는 묶지 않는다.
+        page("나", "raw/2026-12-08-b.md", "푸시와 PR 생성은 에이전트 바깥의 코드가 한다.")
+        page("가", "raw/2026-12-08-a.md", "검증을 돌리지 못한 단계는 통과로 적지 않고 돌리지 못했다고 적는다.", "돌리지 못한 검증은 통과로 적지 않는다.")
+        self.assertEqual(lint.candidates(self.root), ([], []))
+        self.assertEqual(lint.main(["--root", str(self.root), "--candidates"]), 0)
+
     def test_superseded_page(self):
         old = "---\ntitle: 옛\nsources: [raw/2026-12-08-a.md]\nupdated: 2026-12-08\nsuperseded_by: {by}\n---\n본문\n"
         self.write("wiki/옛.md", old.format(by="가"))
