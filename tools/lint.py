@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """위키 구조 검사. 글의 내용이 맞는지는 보지 않고, 기계로 확인되는 규칙만 본다.
 
-사용: python3 tools/lint.py [--root 폴더] [--add-raw | --uncited | --stale-norms | --collect-runs 폴더]
+사용: python3 tools/lint.py [--root 폴더] [--add-raw | --uncited | --stale-norms | --collect-runs 폴더 | --unused-norms 파일 [--since-days 일]]
 문제가 있으면 `경로: 사유`를 한 줄씩 적고 1로 끝난다.
 """
 from __future__ import annotations
@@ -319,6 +319,31 @@ def stale_norms(root: Path) -> list[str]:
     return found
 
 
+def unused_norms(root: Path, used: set[str], today: datetime.date, days: int) -> list[str]:
+    """승인한 지 days일이 지났는데 used(실행마다 문맥에 넣은 규범 파일 이름)에 없는 규범.
+
+    software-factory는 제목이 일감 글에 나올 때만 규범을 지시에 넣으므로, 제목이 맞지 않으면 승인한 규범이 한 번도 쓰이지 않는다.
+    used를 만드는 쪽이 기간을 자르고, days는 새로 승인한 규범을 봐주는 기간이다.
+    """
+    names = {nfc(name.strip()) for name in used}
+    found: list[str] = []
+    for path in sorted((root / "norms").glob("*.md")):
+        try:
+            meta, _ = read_page(path)
+        except FrontmatterError:
+            continue  # 머리말 문제는 check가 알린다
+        if "superseded_by" in meta or nfc(path.name) in names:
+            continue  # 대체된 규범은 software-factory가 문맥에 넣지 않는다
+        try:
+            approved = datetime.date.fromisoformat(meta.get("approved_on", ""))
+        except ValueError:
+            continue  # 승인 날짜 문제는 check가 알린다
+        if (today - approved).days >= days:
+            rel = nfc(path.relative_to(root).as_posix())
+            found.append(f"{rel}: 지난 {days}일의 사용 기록에 없습니다 (승인 {approved}). 제목을 일감 글에 나올 낱말로 바꾸거나 superseded_by로 대체 표시를 하세요")
+    return found
+
+
 def check(root: Path) -> list[str]:
     problems: list[str] = []
     pages: dict[str, str] = {}   # 제목 -> 경로
@@ -472,7 +497,15 @@ def main(argv: list[str]) -> int:
     parser.add_argument("--uncited", action="store_true", help="어느 페이지도 근거로 삼지 않은 원본이 있으면 적고 1로 끝난다")
     parser.add_argument("--stale-norms", action="store_true", help="근거 관찰 페이지가 승인 뒤에 고쳐진 규범이 있으면 적고 1로 끝난다")
     parser.add_argument("--collect-runs", type=Path, metavar="폴더", help="software-factory의 실행 기록 폴더에서 새 기록을 원본으로 들여온다")
+    parser.add_argument("--unused-norms", metavar="파일", help="한 줄에 하나씩 적은 쓰인 규범 파일 이름(-는 표준 입력)에 없는 규범이 있으면 적고 1로 끝난다")
+    parser.add_argument("--since-days", type=int, default=90, metavar="일", help="--unused-norms에서 승인한 지 이 날수가 안 된 규범은 적지 않는다 (기본 90)")
     args = parser.parse_args(argv)
+    if args.unused_norms is not None:
+        text = sys.stdin.read() if args.unused_norms == "-" else Path(args.unused_norms).read_text(encoding="utf-8")
+        found = unused_norms(args.root, set(text.splitlines()), datetime.date.today(), args.since_days)
+        for line in found:
+            print(line)
+        return 1 if found else 0
     if args.add_raw or args.collect_runs:
         new = add_raw(args.root)
         if args.collect_runs:

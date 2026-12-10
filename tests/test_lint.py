@@ -1,8 +1,10 @@
+import io
 import sys
 import tempfile
 import unicodedata
 import unittest
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "tools"))
 import lint  # noqa: E402
@@ -274,6 +276,38 @@ class LintTest(unittest.TestCase):
         self.write("wiki/가.md", page("2026-12-10"))
         self.write("norms/규칙.md", NORM.format(title="규칙", sources="wiki/가.md", body="본문").replace("---\n본문", "superseded_by: 새 규칙\n---\n본문"))
         self.assertEqual(lint.stale_norms(self.root), [])
+
+    def test_unused_norms_lists_norms_missing_from_the_usage_list(self):
+        def norm(title, approved, extra=""):
+            text = NORM.format(title=title, sources="raw/2026-12-08-a.md", body="본문").replace("approved_on: 2026-12-08", f"approved_on: {approved}")
+            self.write(f"norms/{title}.md", text.replace("---\n본문", f"{extra}---\n본문"))
+
+        norm("쓰인 규범", "2026-08-01")
+        norm("안 쓰인 규범", "2026-08-01")
+        norm("새 규범", "2026-12-01")
+        norm("낡은 규범", "2026-08-01", "superseded_by: 쓰인 규범\n")
+        today = lint.datetime.date(2026, 12, 10)
+        # 빈 줄, 앞뒤 공백, norms/에 없는 이름은 무시하고, 자모가 풀린 이름은 조합형으로 맞춰 견준다.
+        used = {"", "  ", unicodedata.normalize("NFD", " 쓰인 규범.md "), "runs/app--42.md"}
+        self.assertEqual(
+            lint.unused_norms(self.root, used, today, 90),
+            ["norms/안 쓰인 규범.md: 지난 90일의 사용 기록에 없습니다 (승인 2026-08-01). 제목을 일감 글에 나올 낱말로 바꾸거나 superseded_by로 대체 표시를 하세요"],
+        )
+        # 승인한 지 기간이 안 된 규범은 적지 않는다. 승인한 지 꼭 기간만큼 지난 날부터 적는다.
+        self.assertEqual(len(lint.unused_norms(self.root, set(), lint.datetime.date(2026, 10, 30), 90)), 2)
+        self.assertEqual(len(lint.unused_norms(self.root, set(), lint.datetime.date(2026, 10, 29), 90)), 0)
+        self.assertEqual(len(lint.unused_norms(self.root, set(), today, 9)), 3)
+        self.assertEqual(lint.unused_norms(self.root, {"쓰인 규범.md", "안 쓰인 규범.md"}, today, 90), [])
+        # 명령줄: 파일이나 표준 입력(-)에서 이름을 읽는다.
+        listed = self.root / "used.txt"
+        listed.write_text("쓰인 규범.md\n안 쓰인 규범.md\n새 규범.md\n", encoding="utf-8")
+        self.assertEqual(lint.main(["--root", str(self.root), "--unused-norms", str(listed)]), 0)
+        listed.write_text("쓰인 규범.md\n", encoding="utf-8")
+        self.assertEqual(lint.main(["--root", str(self.root), "--unused-norms", str(listed), "--since-days", "1"]), 1)
+        with mock.patch("sys.stdin", io.StringIO("쓰인 규범.md\n안 쓰인 규범.md\n새 규범.md\n")):
+            self.assertEqual(lint.main(["--root", str(self.root), "--unused-norms", "-"]), 0)
+        with mock.patch("sys.stdin", io.StringIO("")):
+            self.assertEqual(lint.main(["--root", str(self.root), "--unused-norms", "-"]), 1)
 
     def test_superseded_page(self):
         old = "---\ntitle: 옛\nsources: [raw/2026-12-08-a.md]\nupdated: 2026-12-08\nsuperseded_by: {by}\n---\n본문\n"
