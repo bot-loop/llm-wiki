@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """위키 구조 검사. 글의 내용이 맞는지는 보지 않고, 기계로 확인되는 규칙만 본다.
 
-사용: python3 tools/lint.py [--root 폴더] [--add-raw | --uncited | --stale-norms | --collect-runs 폴더 | --unused-norms 파일 [--since-days 일] | --co-trigger [--max-bytes 바이트] | --norm-effect 파일 | --overdue]
+사용: python3 tools/lint.py [--root 폴더] [--add-raw | --uncited | --stale-norms | --collect-runs 폴더 | --unused-norms 파일 [--since-days 일] | --co-trigger [--max-bytes 바이트] | --norm-effect 파일 | --overdue | --weak-norms]
 문제가 있으면 `경로: 사유`를 한 줄씩 적고 1로 끝난다.
 """
 from __future__ import annotations
@@ -18,6 +18,10 @@ PAGE_DIRS = ("wiki", "norms")
 INDEX = "wiki/index.md"
 MANIFEST = "raw/MANIFEST"
 RETIRED = "retired-terms.txt"
+# 사람이 원본마다 읽은 방식을 적는 표. 등록한 원본은 고칠 수 없고 raw/ 안의 파일은 원본으로 세므로 루트에 둔다.
+READING = "raw-reading.txt"
+READ_WAYS = ("직독", "요약 경유", "초록만", "검색 발췌", "2차")
+WEAK_WAYS = {"초록만", "검색 발췌", "2차"}
 # 페이지는 아니지만 에이전트와 사람이 규칙과 명령으로 읽는 글. 퇴역 용어만 본다.
 RULE_DOCS = ("README.md", "AGENTS.md")
 RUNS = "norms/runs/"
@@ -372,6 +376,65 @@ def overdue(root: Path, today: datetime.date) -> list[str]:
     return found
 
 
+def read_reading(root: Path) -> tuple[dict[str, str], list[str]]:
+    """원본마다 읽은 방식(raw/파일.md -> 방식)과 읽지 못한 줄. `#`로 시작하는 줄은 설명이다."""
+    ways: dict[str, str] = {}
+    first: dict[str, int] = {}  # 원본 -> 처음 나온 줄 번호
+    problems: list[str] = []
+    path = root / READING
+    if not path.exists():
+        return ways, problems
+    present = {nfc(name) for name in raw_files(root)}
+    for n, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+        if not line.strip() or line.startswith("#"):
+            continue
+        name, arrow, way = (part.strip() for part in line.partition("->"))
+        name = nfc(name)
+        if not (arrow and name and way):
+            problems.append(f"{READING}: {n}번째 줄이 `raw/파일.md -> 읽은 방식` 모양이 아닙니다: {line!r}")
+        elif way not in READ_WAYS:
+            problems.append(f"{READING}: {n}번째 줄의 읽은 방식 {way!r}은 {', '.join(READ_WAYS)} 가운데 하나여야 합니다")
+        elif name not in present:
+            problems.append(f"{READING}: {n}번째 줄의 원본 {name}가 없습니다")
+        elif name in first:
+            problems.append(f"{READING}: {n}번째 줄의 원본 {name}는 {first[name]}번째 줄에 이미 있습니다. 한 줄만 남기세요")
+        else:
+            ways[name] = way
+            first[name] = n
+    return ways, problems
+
+
+def weak_norms(root: Path) -> list[str]:
+    """근거 사슬 끝의 원본(규범이 적은 원본과 근거 관찰 페이지의 원본)이 모두 약한 방식으로 읽은 것인 규범.
+
+    규범은 팩토리의 지시에 들어가므로 초록만 읽은 숫자가 규범의 유일한 근거가 되면 사람이 다시 봐야 한다.
+    읽은 방식이 적히지 않은 원본이 하나라도 있으면 적지 않는다. 모르는 것을 약한 것으로 세지 않는다.
+    """
+    ways, problems = read_reading(root)
+    page_sources: dict[str, list[str]] = {}  # 관찰 페이지의 경로 -> 근거 원본
+    for path in sorted((root / "wiki").glob("*.md")):
+        try:
+            meta, _ = read_page(path)
+        except FrontmatterError:
+            continue  # 목차이거나, 머리말 문제는 check가 알린다
+        page_sources[nfc(path.relative_to(root).as_posix())] = meta.get("sources", [])
+    for path in sorted((root / "norms").glob("*.md")):
+        try:
+            meta, _ = read_page(path)
+        except FrontmatterError:
+            continue
+        if "superseded_by" in meta:
+            continue  # 대체된 규범은 software-factory가 문맥에 넣지 않는다
+        ends: set[str] = set()
+        for src in meta.get("sources", []):
+            ends.update(page_sources.get(src, []) if src.startswith("wiki/") else [src])
+        if ends and all(ways.get(name) in WEAK_WAYS for name in ends):
+            rel = nfc(path.relative_to(root).as_posix())
+            listed = ", ".join(f"{name} {ways[name]}" for name in sorted(ends))
+            problems.append(f"{rel}: 근거 원본이 모두 약한 방식으로 읽은 것입니다 ({listed}). 원문을 읽은 원본을 근거에 더하거나 규범을 다시 보세요")
+    return problems
+
+
 def co_trigger(root: Path, max_bytes: int) -> list[str]:
     """제목이 다른 규범의 제목 안에 들어 있어 늘 함께 지시에 들어가는 규범과, 그 묶음이 문맥 예산을 넘는 경우.
 
@@ -612,6 +675,7 @@ def main(argv: list[str]) -> int:
     parser.add_argument("--collect-runs", type=Path, metavar="폴더", help="software-factory의 실행 기록 폴더에서 새 기록을 원본으로 들여온다")
     parser.add_argument("--unused-norms", metavar="파일", help="한 줄에 하나씩 적은 쓰인 규범 파일 이름(-는 표준 입력)에 없는 규범이 있으면 적고 1로 끝난다")
     parser.add_argument("--since-days", type=int, default=90, metavar="일", help="--unused-norms에서 승인한 지 이 날수가 안 된 규범은 적지 않는다 (기본 90)")
+    parser.add_argument("--weak-norms", action="store_true", help=f"근거 원본이 모두 약한 방식으로 읽은 것({READING}에 적은 초록만, 검색 발췌, 2차)인 규범이 있으면 적고 1로 끝난다")
     parser.add_argument("--overdue", action="store_true", help="재확인 기한(review_after)이 지난 페이지가 있으면 적고 1로 끝난다")
     parser.add_argument("--norm-effect", metavar="파일", help="실행마다 문맥에 오른 페이지의 TSV(-는 표준 입력)로 규범이 들어간 실행과 빠진 실행의 결과를 나란히 적는다. 읽지 못한 행이 있으면 1")
     parser.add_argument("--co-trigger", action="store_true", help="제목이 겹쳐 함께 지시에 들어가는 규범과 그 합이 --max-bytes를 넘는 묶음이 있으면 적고 1로 끝난다")
@@ -620,6 +684,11 @@ def main(argv: list[str]) -> int:
     if args.unused_norms is not None:
         text = sys.stdin.read() if args.unused_norms == "-" else Path(args.unused_norms).read_text(encoding="utf-8")
         found = unused_norms(args.root, set(text.splitlines()), datetime.date.today(), args.since_days)
+        for line in found:
+            print(line)
+        return 1 if found else 0
+    if args.weak_norms:
+        found = weak_norms(args.root)
         for line in found:
             print(line)
         return 1 if found else 0

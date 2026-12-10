@@ -50,4 +50,4 @@ python3 tools/lint.py
 python3 -m unittest discover -s tests
 ```
 
-둘 다 통과해야 한다. `tools/`, `tests/`, `norms/`, `retired-terms.txt`, 이 파일은 에이전트가 고치지 않는다.
+둘 다 통과해야 한다. `tools/`, `tests/`, `norms/`, `retired-terms.txt`, `raw-reading.txt`, 이 파일은 에이전트가 고치지 않는다.

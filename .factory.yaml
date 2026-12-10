@@ -14,3 +14,4 @@ protected_paths:
   - tests/
   - raw/MANIFEST
   - retired-terms.txt
+  - raw-reading.txt

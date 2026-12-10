@@ -411,6 +411,44 @@ class LintTest(unittest.TestCase):
         self.write("norms/규칙.md", NORM.format(title="규칙", sources="raw/2026-12-08-a.md", body="본문"))
         self.assertEqual(lint.main(["--root", str(self.root), "--overdue"]), 0)
 
+    def test_weak_norms_lists_norms_resting_only_on_weakly_read_sources(self):
+        self.write("raw/2026-12-08-b.md", "다른 원본")
+        lint.add_raw(self.root)
+        self.write("wiki/나.md", PAGE.format(title="나", sources="raw/2026-12-08-b.md", body="본문"))
+        self.write("norms/규칙.md", NORM.format(title="규칙", sources="wiki/가.md, raw/2026-12-08-b.md", body="본문"))
+        self.write("wiki/index.md", "# 목차\n- [[가]]\n- [[나]]\n- [[규칙]]\n")
+        # 표가 없으면 아무것도 적지 않는다.
+        self.assertEqual(lint.weak_norms(self.root), [])
+        self.assertEqual(lint.main(["--root", str(self.root), "--weak-norms"]), 0)
+        # 근거 사슬 끝(wiki/가.md의 근거와 규범이 직접 적은 원본)이 모두 약할 때만 적는다.
+        self.write("raw-reading.txt", "# 원본마다 읽은 방식\nraw/2026-12-08-a.md -> 초록만\n")
+        self.assertEqual(lint.weak_norms(self.root), [])
+        self.write("raw-reading.txt", "raw/2026-12-08-a.md -> 초록만\nraw/2026-12-08-b.md -> 요약 경유\n")
+        self.assertEqual(lint.weak_norms(self.root), [])
+        self.write("raw-reading.txt", "raw/2026-12-08-a.md -> 초록만\n\nraw/2026-12-08-b.md -> 2차\n")
+        self.assertEqual(
+            lint.weak_norms(self.root),
+            ["norms/규칙.md: 근거 원본이 모두 약한 방식으로 읽은 것입니다 (raw/2026-12-08-a.md 초록만, raw/2026-12-08-b.md 2차). 원문을 읽은 원본을 근거에 더하거나 규범을 다시 보세요"],
+        )
+        self.assertEqual(lint.main(["--root", str(self.root), "--weak-norms"]), 1)
+        # 표는 원본 밖에 있어 구조 검사가 원본으로 세지 않는다.
+        self.assertEqual(self.problems(), [])
+        # 대체된 규범은 문맥에 들어가지 않으므로 보지 않는다.
+        self.write("norms/규칙.md", NORM.format(title="규칙", sources="wiki/가.md", body="[[새 규칙]]").replace("---\n[[", "superseded_by: 새 규칙\n---\n[[", 1))
+        self.write("norms/새 규칙.md", NORM.format(title="새 규칙", sources="wiki/가.md", body="본문"))
+        self.assertEqual([line.split(":")[0] for line in lint.weak_norms(self.root)], ["norms/새 규칙.md"])
+        # 표의 잘못된 줄은 줄 번호와 함께 적는다.
+        self.write("raw-reading.txt", "raw/2026-12-08-a.md -> 직독\n화살표 없는 줄\nraw/2026-12-08-b.md -> 대충\nraw/2026-12-08-c.md -> 직독\nraw/2026-12-08-a.md -> 초록만\n")
+        self.assertEqual(
+            lint.weak_norms(self.root),
+            [
+                "raw-reading.txt: 2번째 줄이 `raw/파일.md -> 읽은 방식` 모양이 아닙니다: '화살표 없는 줄'",
+                "raw-reading.txt: 3번째 줄의 읽은 방식 '대충'은 직독, 요약 경유, 초록만, 검색 발췌, 2차 가운데 하나여야 합니다",
+                "raw-reading.txt: 4번째 줄의 원본 raw/2026-12-08-c.md가 없습니다",
+                "raw-reading.txt: 5번째 줄의 원본 raw/2026-12-08-a.md는 1번째 줄에 이미 있습니다. 한 줄만 남기세요",
+            ],
+        )
+
     def test_superseded_page(self):
         old = "---\ntitle: 옛\nsources: [raw/2026-12-08-a.md]\nupdated: 2026-12-08\nsuperseded_by: {by}\n---\n본문\n"
         self.write("wiki/옛.md", old.format(by="가"))
