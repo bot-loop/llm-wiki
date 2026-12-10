@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """위키 구조 검사. 글의 내용이 맞는지는 보지 않고, 기계로 확인되는 규칙만 본다.
 
-사용: python3 tools/lint.py [--root 폴더] [--add-raw | --uncited | --stale-norms | --collect-runs 폴더 | --unused-norms 파일 [--since-days 일] | --co-trigger [--max-bytes 바이트] | --norm-effect 파일 | --overdue | --weak-norms | --conflicts | --candidates]
+사용: python3 tools/lint.py [--root 폴더] [--add-raw | --uncited | --stale-norms | --collect-runs 폴더 | --unused-norms 파일 [--since-days 일] | --co-trigger [--max-bytes 바이트] | --norm-effect 파일 | --overdue | --weak-norms | --conflicts | --candidates | --compression]
 문제가 있으면 `경로: 사유`를 한 줄씩 적고 1로 끝난다.
 """
 from __future__ import annotations
@@ -28,6 +28,8 @@ RULE_DOCS = ("README.md", "AGENTS.md")
 RUNS = "norms/runs/"
 RAW_EXEMPT = {"MANIFEST", "README.md"}
 MAX_LINES = {"wiki": 200, "norms": 80}
+# 관찰 페이지 바이트 / 근거 원본 바이트 합. 요약이 원본보다 길면 추상화에 실패한 것으로 본다. 하한은 두지 않는다.
+MAX_SUMMARY_RATIO = 1.0
 # software-factory는 규범 파일을 머리말까지 통째로 이어 붙이고, 합이 memory.max_bytes를 넘게 하는 규범은 지시에서 뺀다
 # (internal/localmd/memory.go의 Context). 4000바이트는 README가 권하는 max_bytes 8000에 규범 둘이 함께 들어가는 크기다.
 MAX_NORM_BYTES = 4000
@@ -553,6 +555,34 @@ def candidates(root: Path) -> tuple[list[str], list[str]]:
     return ready, rest
 
 
+def compression(root: Path) -> tuple[list[str], str]:
+    """근거 원본보다 큰 유효한 관찰 페이지와, 위키 전체의 페이지 합 대 근거 원본 합 한 줄.
+
+    바이트는 파일 전체(머리말 포함)다. 페이지는 자기 근거의 합으로 나누고, 전체 합에서는 원본을 한 번씩만 센다.
+    """
+    over: list[str] = []
+    pages = page_bytes = 0
+    used: set[str] = set()
+    for path in sorted((root / "wiki").glob("*.md")):
+        try:
+            meta, _ = read_page(path)
+        except FrontmatterError:
+            continue  # 목차이거나, 머리말 문제는 check가 알린다
+        present = [src for src in meta.get("sources", []) if (root / src).is_file()]
+        if "superseded_by" in meta or not present:
+            continue  # 없는 근거는 check가 알린다
+        size = len(path.read_bytes())
+        raw = sum(len((root / src).read_bytes()) for src in present)
+        pages, page_bytes = pages + 1, page_bytes + size
+        used.update(present)
+        if size / raw > MAX_SUMMARY_RATIO:
+            rel = nfc(path.relative_to(root).as_posix())
+            over.append(f"{rel}: 페이지가 {size}바이트로 근거 원본 합({raw}바이트)보다 큽니다 (비율 {size / raw:.2f}). 요약이 원본보다 길면 줄이세요")
+    raw_bytes = sum(len((root / src).read_bytes()) for src in used)
+    ratio = page_bytes / raw_bytes if raw_bytes else 0.0
+    return over, f"wiki/: 관찰 페이지 {pages}개 합 {page_bytes}바이트, 근거 원본 {len(used)}개 합 {raw_bytes}바이트 (비율 {ratio:.2f})"
+
+
 def co_trigger(root: Path, max_bytes: int) -> list[str]:
     """제목이 다른 규범의 제목 안에 들어 있어 늘 함께 지시에 들어가는 규범과, 그 묶음이 문맥 예산을 넘는 경우.
 
@@ -795,6 +825,7 @@ def main(argv: list[str]) -> int:
     parser.add_argument("--since-days", type=int, default=90, metavar="일", help="--unused-norms에서 승인한 지 이 날수가 안 된 규범은 적지 않는다 (기본 90)")
     parser.add_argument("--conflicts", action="store_true", help="관찰 페이지의 「어긋나는 것」 항목을 적고, 그런 페이지를 근거로 둔 규범이 있으면 1로 끝난다")
     parser.add_argument("--candidates", action="store_true", help="관찰 페이지들의 비슷한 규범 후보를 묶어 적고, 서로 다른 원본에서 나온 묶음이 있으면 1로 끝난다")
+    parser.add_argument("--compression", action="store_true", help="근거 원본보다 큰 관찰 페이지가 있으면 적고 1로 끝난다. 끝에 위키 전체의 비율을 적는다")
     parser.add_argument("--weak-norms", action="store_true", help=f"근거 원본이 모두 약한 방식으로 읽은 것({READING}에 적은 초록만, 검색 발췌, 2차)인 규범이 있으면 적고 1로 끝난다")
     parser.add_argument("--overdue", action="store_true", help="재확인 기한(review_after)이 지난 페이지가 있으면 적고 1로 끝난다")
     parser.add_argument("--norm-effect", metavar="파일", help="실행마다 문맥에 오른 페이지의 TSV(-는 표준 입력)로 규범이 들어간 실행과 빠진 실행의 결과를 나란히 적는다. 읽지 못한 행이 있으면 1")
@@ -817,6 +848,11 @@ def main(argv: list[str]) -> int:
         for line in ready + rest:
             print(line)
         return 1 if ready else 0
+    if args.compression:
+        over, total = compression(args.root)
+        for line in over + [total]:
+            print(line)
+        return 1 if over else 0
     if args.weak_norms:
         found = weak_norms(args.root)
         for line in found:
