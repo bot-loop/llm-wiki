@@ -1,5 +1,6 @@
 import sys
 import tempfile
+import unicodedata
 import unittest
 from pathlib import Path
 
@@ -152,6 +153,40 @@ class LintTest(unittest.TestCase):
         self.write("wiki/가.md", page)
         self.write("wiki/index.md", "# 목차\n- [[가]]\n- [[-z 옵션 (a:b)]]\n")
         self.assertEqual(self.problems(), [])
+
+    def test_decomposed_file_name(self):
+        # macOS는 한글 파일 이름의 자모를 풀어(NFD) 두기도 한다. 글 안의 제목과 링크는 조합형(NFC)이다.
+        def nfd(text):
+            return unicodedata.normalize("NFD", text)
+
+        self.write(nfd("wiki/회의.md"), PAGE.format(title="회의", sources="raw/2026-12-08-a.md", body="본문"))
+        self.write("wiki/가.md", PAGE.format(title="가", sources="raw/2026-12-08-a.md", body="[[회의]]"))
+        self.write("norms/규칙.md", NORM.format(title="규칙", sources="wiki/회의.md", body="본문"))
+        self.write("wiki/index.md", "# 목차\n- [[가]]\n- [[회의]]\n- [[규칙]]\n")
+        found = self.problems()
+        self.assertEqual(len(found), 1, found)
+        self.assertIn("wiki/회의.md: 파일 이름의 자모가 풀려 있습니다(NFD)", found[0])
+        (self.root / nfd("wiki/회의.md")).rename(self.root / "wiki/회의.md")
+        self.assertEqual(self.problems(), [])
+        # 글 안의 제목과 링크가 풀린 자모로 적혀 있어도 같은 글자로 견준다.
+        self.write("wiki/가.md", PAGE.format(title="가", sources="raw/2026-12-08-a.md", body=nfd("[[회의]]")))
+        self.write("wiki/index.md", nfd("# 목차\n- [[가]]\n- [[회의]]\n- [[규칙]]\n"))
+        self.assertEqual(self.problems(), [])
+        # 원본은 등록하면 이름을 바꿀 수 없으므로 자모가 풀린 이름은 등록하지 않는다.
+        self.write(nfd("raw/2026-12-08-회의.md"), "새 원본")
+        found = self.problems()
+        self.assertEqual(len(found), 1, found)
+        self.assertIn("raw/2026-12-08-회의.md: 파일 이름의 자모가 풀려 있습니다(NFD)", found[0])
+        self.assertIn("등록하지 않습니다", found[0])
+        self.assertEqual(lint.main(["--root", str(self.root), "--add-raw"]), 1)
+        self.assertEqual(sorted(lint.read_manifest(self.root)), ["raw/2026-12-08-a.md"])
+        (self.root / nfd("raw/2026-12-08-회의.md")).unlink()
+        # 실행 기록 파일 이름의 자모가 풀려 있어도 새 원본의 이름은 조합형이다.
+        runs = self.root / "norms" / "runs"
+        runs.mkdir()
+        (runs / nfd("앱--1.md")).write_text("### 첫 실행\n", encoding="utf-8")
+        self.assertEqual(lint.collect_runs(self.root, runs, "2026-12-09"), ["raw/2026-12-09-실행-앱--1.md"])
+        self.assertEqual(lint.collect_runs(self.root, runs, "2026-12-09"), [])
 
     def test_broken_link_and_missing_index_entry(self):
         self.write("wiki/나.md", PAGE.format(title="나", sources="raw/2026-12-08-a.md", body="[[가]] [[없는 페이지]]\n```\n[[코드 안은 무시]]\n```"))

@@ -25,6 +25,12 @@ frontmatter는 software-factory가 YAML로 읽어도 같은 키와 같은 글이
 
 제목이 파일 이름이므로 이 규칙은 페이지 이름에도 그대로 적용된다.
 
+macOS의 Finder나 일부 편집기로 만든 한글 파일은 이름의 자모가 풀려(NFD) 저장된다. 화면에는 같은 글자로 보이지만 글 안에 친 제목(조합형, NFC)과는 다른 글자열이다. 검사기는 제목, 링크, 근거를 조합형으로 맞춰 견주고, 자모가 풀린 파일 이름은 그 파일에서 한 줄로 알린다. 그런 이름의 원본은 등록하지 않는다. 아래 명령이 이름을 조합형으로 바꾼다.
+
+```sh
+python3 -c "import os,glob,unicodedata as u; [os.rename(p, u.normalize('NFC', p)) for d in ('wiki', 'norms', 'raw') for p in glob.glob(d + '/*.md')]"
+```
+
 퇴역한 용어는 사람이 [retired-terms.txt](retired-terms.txt)에 `옛 용어 -> 지금 용어`로 적는다. 같은 옛 용어를 두 줄에 적으면 뒤 줄이 걸린다. 옛 이름으로 적힌 기록 페이지는 frontmatter의 `old_terms`에 그 용어를 적어 두면 걸리지 않는다. 목차와 이 파일, AGENTS.md에는 그런 예외가 없어 늘 지금 용어로 쓴다. 링크의 대상 이름(`[[devloop 격리 실행]]`)과 원본(`raw/`)은 보지 않는다.
 
 `--add-raw`는 이름이 `raw/YYYY-MM-DD-무엇.md`이고 그 날짜가 달력에 있는 파일만 등록한다. 등록한 원본은 이름도 바꿀 수 없어서 이름이 다른 파일과 `2026-13-99`처럼 없는 날짜를 적은 파일은 등록하지 않고 알린 뒤 1로 끝난다. frontmatter의 `updated`와 `approved_on`도 달력에 있는 날짜여야 한다. 점으로 시작하는 파일(`.DS_Store`)은 원본으로 세지 않고, `.DS_Store`는 `.gitignore`에 있어 git에도 들어가지 않는다.
