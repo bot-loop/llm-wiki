@@ -449,6 +449,30 @@ class LintTest(unittest.TestCase):
             ],
         )
 
+    def test_conflicts_lists_open_conflicts_and_norms_resting_on_them(self):
+        body = (
+            "## 확인된 것\n\n- 확인한 것\n\n## 어긋나는 것\n\n- 첫 원본은 셋, 둘째 원본은 넷이라고 했다.\n  - 들여쓴 줄은 앞 항목의 일부\n"
+            "- " + "가" * 81 + "\n```\n## 어긋나는 것\n- 코드 블록 안\n```\n\n## 규범 후보\n\n- 후보\n"
+        )
+        self.write("wiki/가.md", PAGE.format(title="가", sources="raw/2026-12-08-a.md", body=body))
+        self.write("wiki/나.md", PAGE.format(title="나", sources="raw/2026-12-08-a.md", body="## 어긋나는 것\n\n- 대체된 페이지의 항목").replace("updated:", "superseded_by: 가\nupdated:", 1))
+        pages, norms = lint.conflicts(self.root)
+        self.assertEqual(
+            pages,
+            ["wiki/가.md: 어긋나는 것: 첫 원본은 셋, 둘째 원본은 넷이라고 했다.", "wiki/가.md: 어긋나는 것: " + "가" * 80 + "…"],
+        )
+        self.assertEqual(norms, [])
+        # 어긋남은 관찰 페이지의 정상 상태라 목록만으로는 0으로 끝난다.
+        self.assertEqual(lint.main(["--root", str(self.root), "--conflicts"]), 0)
+        self.write("norms/규칙.md", NORM.format(title="규칙", sources="wiki/가.md", body="본문"))
+        self.write("norms/옛 규칙.md", NORM.format(title="옛 규칙", sources="wiki/가.md", body="본문").replace("updated:", "superseded_by: 규칙\nupdated:", 1))
+        self.assertEqual(
+            lint.conflicts(self.root)[1],
+            ["norms/규칙.md: 근거 wiki/가.md에 어긋나는 것 2건이 열려 있습니다. 규범이 어느 쪽을 따르는지 사람이 확인하세요"],
+        )
+        self.assertEqual(lint.main(["--root", str(self.root), "--conflicts"]), 1)
+        self.assertEqual(lint.section_items(body, "규범 후보"), ["후보"])
+
     def test_superseded_page(self):
         old = "---\ntitle: 옛\nsources: [raw/2026-12-08-a.md]\nupdated: 2026-12-08\nsuperseded_by: {by}\n---\n본문\n"
         self.write("wiki/옛.md", old.format(by="가"))

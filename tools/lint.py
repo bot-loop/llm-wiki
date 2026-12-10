@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """위키 구조 검사. 글의 내용이 맞는지는 보지 않고, 기계로 확인되는 규칙만 본다.
 
-사용: python3 tools/lint.py [--root 폴더] [--add-raw | --uncited | --stale-norms | --collect-runs 폴더 | --unused-norms 파일 [--since-days 일] | --co-trigger [--max-bytes 바이트] | --norm-effect 파일 | --overdue | --weak-norms]
+사용: python3 tools/lint.py [--root 폴더] [--add-raw | --uncited | --stale-norms | --collect-runs 폴더 | --unused-norms 파일 [--since-days 일] | --co-trigger [--max-bytes 바이트] | --norm-effect 파일 | --overdue | --weak-norms | --conflicts]
 문제가 있으면 `경로: 사유`를 한 줄씩 적고 1로 끝난다.
 """
 from __future__ import annotations
@@ -53,6 +53,9 @@ FENCE = re.compile(r"^(```|~~~)")
 # software-factory는 실행 기록 하나를 `### 때 결과` 줄로 시작한다 (internal/localmd/memory.go의 Record).
 RECORD = re.compile(r"^(?=### )", re.M)
 RUN_RAW = "-실행-"
+# AGENTS.md: 원본끼리 어긋나면 둘 다 적고 어긋난다고 밝힌다. 관찰 페이지는 이 절에 적는다.
+CONFLICTS = "어긋나는 것"
+SHORT_ITEM = 80
 WORD = "A-Za-z0-9_"
 DECOMPOSED = "파일 이름의 자모가 풀려 있습니다(NFD). 화면에는 같아 보여도 git과 다른 도구는 다른 이름으로 봅니다. README의 명령으로 조합형(NFC)으로 바꾸세요."
 META_LINE = re.compile(r"^([a-z_]+):(?: (.*))?$")
@@ -435,6 +438,61 @@ def weak_norms(root: Path) -> list[str]:
     return problems
 
 
+def section_items(body: str, heading: str) -> list[str]:
+    """`## heading` 절에서 줄 맨 앞이 `- `인 항목의 글. 들여쓴 줄은 앞 항목의 일부라 세지 않고, 코드 블록 안은 보지 않는다."""
+    items: list[str] = []
+    inside = in_code = False
+    for line in body.split("\n"):
+        if FENCE.match(line.strip()):
+            in_code = not in_code
+        elif in_code:
+            continue
+        elif line.startswith("## "):
+            inside = line[3:].strip() == heading
+        elif inside and line.startswith("- "):
+            items.append(line[2:].strip())
+    return items
+
+
+def short(text: str) -> str:
+    """한 줄 출력에 넣으려고 SHORT_ITEM글자에서 자른다."""
+    return text if len(text) <= SHORT_ITEM else text[:SHORT_ITEM] + "…"
+
+
+def conflicts(root: Path) -> tuple[list[str], list[str]]:
+    """유효한 관찰 페이지의 `## 어긋나는 것` 항목과, 그런 페이지를 근거로 둔 유효한 규범.
+
+    어긋남을 고르거나 풀지 않는다. 관찰 페이지에 둘 다 적힌 것은 정상이고, 그것을 근거로 둔 규범만 사람이 볼 일이다.
+    """
+    pages: list[str] = []
+    counts: dict[str, int] = {}  # 관찰 페이지의 경로 -> 어긋나는 것 항목 수
+    for path in sorted((root / "wiki").glob("*.md")):
+        try:
+            meta, body = read_page(path)
+        except FrontmatterError:
+            continue  # 목차이거나, 머리말 문제는 check가 알린다
+        if "superseded_by" in meta:
+            continue
+        rel = nfc(path.relative_to(root).as_posix())
+        items = section_items(body, CONFLICTS)
+        pages += [f"{rel}: {CONFLICTS}: {short(item)}" for item in items]
+        if items:
+            counts[rel] = len(items)
+    norms: list[str] = []
+    for path in sorted((root / "norms").glob("*.md")):
+        try:
+            meta, _ = read_page(path)
+        except FrontmatterError:
+            continue
+        if "superseded_by" in meta:
+            continue  # 대체된 규범은 software-factory가 문맥에 넣지 않는다
+        rel = nfc(path.relative_to(root).as_posix())
+        for src in meta.get("sources", []):
+            if src in counts:
+                norms.append(f"{rel}: 근거 {src}에 {CONFLICTS} {counts[src]}건이 열려 있습니다. 규범이 어느 쪽을 따르는지 사람이 확인하세요")
+    return pages, norms
+
+
 def co_trigger(root: Path, max_bytes: int) -> list[str]:
     """제목이 다른 규범의 제목 안에 들어 있어 늘 함께 지시에 들어가는 규범과, 그 묶음이 문맥 예산을 넘는 경우.
 
@@ -675,6 +733,7 @@ def main(argv: list[str]) -> int:
     parser.add_argument("--collect-runs", type=Path, metavar="폴더", help="software-factory의 실행 기록 폴더에서 새 기록을 원본으로 들여온다")
     parser.add_argument("--unused-norms", metavar="파일", help="한 줄에 하나씩 적은 쓰인 규범 파일 이름(-는 표준 입력)에 없는 규범이 있으면 적고 1로 끝난다")
     parser.add_argument("--since-days", type=int, default=90, metavar="일", help="--unused-norms에서 승인한 지 이 날수가 안 된 규범은 적지 않는다 (기본 90)")
+    parser.add_argument("--conflicts", action="store_true", help="관찰 페이지의 「어긋나는 것」 항목을 적고, 그런 페이지를 근거로 둔 규범이 있으면 1로 끝난다")
     parser.add_argument("--weak-norms", action="store_true", help=f"근거 원본이 모두 약한 방식으로 읽은 것({READING}에 적은 초록만, 검색 발췌, 2차)인 규범이 있으면 적고 1로 끝난다")
     parser.add_argument("--overdue", action="store_true", help="재확인 기한(review_after)이 지난 페이지가 있으면 적고 1로 끝난다")
     parser.add_argument("--norm-effect", metavar="파일", help="실행마다 문맥에 오른 페이지의 TSV(-는 표준 입력)로 규범이 들어간 실행과 빠진 실행의 결과를 나란히 적는다. 읽지 못한 행이 있으면 1")
@@ -687,6 +746,11 @@ def main(argv: list[str]) -> int:
         for line in found:
             print(line)
         return 1 if found else 0
+    if args.conflicts:
+        pages, norms = conflicts(args.root)
+        for line in pages + norms:
+            print(line)
+        return 1 if norms else 0
     if args.weak_norms:
         found = weak_norms(args.root)
         for line in found:

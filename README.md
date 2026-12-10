@@ -15,6 +15,7 @@ python3 tools/lint.py --co-trigger          # 제목이 겹쳐 함께 들어가�
 python3 tools/lint.py --norm-effect runs.tsv  # 규범이 들어간 실행과 빠진 실행의 결과 비교
 python3 tools/lint.py --overdue             # 재확인 기한(review_after)이 지난 페이지
 python3 tools/lint.py --weak-norms          # 근거 원본을 모두 약한 방식으로 읽은 규범
+python3 tools/lint.py --conflicts           # 관찰 페이지의 어긋나는 것 목록과 그것을 근거로 둔 규범
 python3 -m unittest discover -s tests    # 검사기 테스트
 ```
 
