@@ -859,22 +859,26 @@ def check(root: Path) -> list[str]:
 def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(description="위키 구조 검사")
     parser.add_argument("--root", type=Path, default=Path(__file__).resolve().parent.parent)
-    parser.add_argument("--add-raw", action="store_true", help="목록에 없는 원본을 등록한다")
-    parser.add_argument("--uncited", action="store_true", help="어느 페이지도 근거로 삼지 않은 원본이 있으면 적고 1로 끝난다")
-    parser.add_argument("--stale-norms", action="store_true", help="근거 관찰 페이지가 승인 뒤에 고쳐진 규범이 있으면 적고 1로 끝난다")
-    parser.add_argument("--collect-runs", type=Path, metavar="폴더", help="software-factory의 실행 기록 폴더에서 새 기록을 원본으로 들여온다")
-    parser.add_argument("--unused-norms", metavar="파일", help="한 줄에 하나씩 적은 쓰인 규범 파일 이름(-는 표준 입력)에 없는 규범이 있으면 적고 1로 끝난다")
+    # main은 점검 하나만 돌린다. 둘 이상을 주면 앞의 것만 돌고 나머지는 조용히 빠지므로 argparse가 오류로 끝낸다.
+    task = parser.add_mutually_exclusive_group()
+    task.add_argument("--add-raw", action="store_true", help="목록에 없는 원본을 등록한다")
+    task.add_argument("--uncited", action="store_true", help="어느 페이지도 근거로 삼지 않은 원본이 있으면 적고 1로 끝난다")
+    task.add_argument("--stale-norms", action="store_true", help="근거 관찰 페이지가 승인 뒤에 고쳐진 규범이 있으면 적고 1로 끝난다")
+    task.add_argument("--collect-runs", type=Path, metavar="폴더", help="software-factory의 실행 기록 폴더에서 새 기록을 원본으로 들여온다")
+    task.add_argument("--unused-norms", metavar="파일", help="한 줄에 하나씩 적은 쓰인 규범 파일 이름(-는 표준 입력)에 없는 규범이 있으면 적고 1로 끝난다")
     parser.add_argument("--since-days", type=int, default=90, metavar="일", help="--unused-norms에서 승인한 지 이 날수가 안 된 규범은 적지 않는다 (기본 90)")
-    parser.add_argument("--conflicts", action="store_true", help="관찰 페이지의 「어긋나는 것」 항목을 적고, 그런 페이지를 근거로 둔 규범이 있으면 1로 끝난다")
-    parser.add_argument("--candidates", action="store_true", help="관찰 페이지들의 비슷한 규범 후보를 묶어 적고, 서로 다른 원본에서 나온 묶음이 있으면 1로 끝난다")
-    parser.add_argument("--compression", action="store_true", help="근거 원본보다 큰 관찰 페이지가 있으면 적고 1로 끝난다. 끝에 위키 전체의 비율을 적는다")
-    parser.add_argument("--similar", action="store_true", help="본문이나 제목이 거의 같은 페이지 쌍이 있으면 적고 1로 끝난다")
-    parser.add_argument("--weak-norms", action="store_true", help=f"근거 원본이 모두 약한 방식으로 읽은 것({READING}에 적은 초록만, 검색 발췌, 2차)인 규범이 있으면 적고 1로 끝난다")
-    parser.add_argument("--overdue", action="store_true", help="재확인 기한(review_after)이 지난 페이지가 있으면 적고 1로 끝난다")
-    parser.add_argument("--norm-effect", metavar="파일", help="실행마다 문맥에 오른 페이지의 TSV(-는 표준 입력)로 규범이 들어간 실행과 빠진 실행의 결과를 나란히 적는다. 읽지 못한 행이 있으면 1")
-    parser.add_argument("--co-trigger", action="store_true", help="제목이 겹쳐 함께 지시에 들어가는 규범과 그 합이 --max-bytes를 넘는 묶음이 있으면 적고 1로 끝난다")
-    parser.add_argument("--max-bytes", type=int, default=8000, metavar="바이트", help="--co-trigger의 문맥 예산. software-factory의 memory.max_bytes (기본 8000)")
+    task.add_argument("--conflicts", action="store_true", help="관찰 페이지의 「어긋나는 것」 항목을 적고, 그런 페이지를 근거로 둔 규범이 있으면 1로 끝난다")
+    task.add_argument("--candidates", action="store_true", help="관찰 페이지들의 비슷한 규범 후보를 묶어 적고, 서로 다른 원본에서 나온 묶음이 있으면 1로 끝난다")
+    task.add_argument("--compression", action="store_true", help="근거 원본보다 큰 관찰 페이지가 있으면 적고 1로 끝난다. 끝에 위키 전체의 비율을 적는다")
+    task.add_argument("--similar", action="store_true", help="본문이나 제목이 거의 같은 페이지 쌍이 있으면 적고 1로 끝난다")
+    task.add_argument("--weak-norms", action="store_true", help=f"근거 원본이 모두 약한 방식으로 읽은 것({READING}에 적은 초록만, 검색 발췌, 2차)인 규범이 있으면 적고 1로 끝난다")
+    task.add_argument("--overdue", action="store_true", help="재확인 기한(review_after)이 지난 페이지가 있으면 적고 1로 끝난다")
+    task.add_argument("--norm-effect", metavar="파일", help="실행마다 문맥에 오른 페이지의 TSV(-는 표준 입력)로 규범이 들어간 실행과 빠진 실행의 결과를 나란히 적는다. 읽지 못한 행이 있으면 1")
+    task.add_argument("--co-trigger", action="store_true", help="제목이 겹쳐 함께 지시에 들어가는 규범과 그 합이 --max-bytes를 넘는 묶음이 있으면 적고 1로 끝난다")
+    parser.add_argument("--max-bytes", type=int, metavar="바이트", help="--co-trigger의 문맥 예산. software-factory의 memory.max_bytes (기본 8000)")
     args = parser.parse_args(argv)
+    if args.max_bytes is not None and not args.co_trigger:
+        parser.error("--max-bytes는 --co-trigger와 함께 줍니다")
     if args.unused_norms is not None:
         text = sys.stdin.read() if args.unused_norms == "-" else Path(args.unused_norms).read_text(encoding="utf-8")
         found = unused_norms(args.root, set(text.splitlines()), datetime.date.today(), args.since_days)
@@ -918,7 +922,7 @@ def main(argv: list[str]) -> int:
             print(line)
         return 1 if problems else 0
     if args.co_trigger:
-        found = co_trigger(args.root, args.max_bytes)
+        found = co_trigger(args.root, 8000 if args.max_bytes is None else args.max_bytes)
         for line in found:
             print(line)
         return 1 if found else 0

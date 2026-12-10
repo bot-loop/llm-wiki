@@ -705,6 +705,22 @@ class LintTest(unittest.TestCase):
         self.write("norms/가.md", NORM.format(title="가", sources="raw/2026-12-08-a.md", body="본문"))
         self.assertProblem("제목이 wiki/가.md와 겹칩니다")
 
+    def test_cli_rejects_options_that_cannot_run_together(self):
+        # main은 점검 하나만 돌린다. 둘 이상을 주거나 --max-bytes를 --co-trigger 없이 주면 조용히 무시하지 않고 오류로 끝난다.
+        for options in (
+            ["--overdue", "--co-trigger"],
+            ["--uncited", "--stale-norms"],
+            ["--add-raw", "--collect-runs", "norms/runs"],
+            ["--similar", "--norm-effect", "-"],
+            ["--max-bytes", "100"],
+            ["--overdue", "--max-bytes", "100"],
+        ):
+            with mock.patch("sys.stderr", io.StringIO()) as err, self.assertRaises(SystemExit) as raised:
+                lint.main(["--root", str(self.root), *options])
+            self.assertEqual(raised.exception.code, 2, options)
+            self.assertIn("error:", err.getvalue())
+        self.assertEqual(lint.main(["--root", str(self.root), "--co-trigger", "--max-bytes", "100"]), 0)
+
     def test_cli_exit_code(self):
         self.assertEqual(lint.main(["--root", str(self.root)]), 0)
         self.write("wiki/index.md", "")
