@@ -347,6 +347,42 @@ class LintTest(unittest.TestCase):
         norm("배")
         self.assertEqual(lint.co_trigger(self.root, 10), [])
 
+    def test_norm_effect_compares_runs_with_and_without_the_norm(self):
+        self.write("norms/배포 절차.md", NORM.format(title="배포 절차", sources="wiki/가.md", body="본문"))
+        self.write("norms/코드 리뷰.md", NORM.format(title="코드 리뷰", sources="wiki/가.md", body="본문"))
+        # 열 순서와 남는 열은 상관없다. norms/에 없는 이름(runs/)은 세지 않는다.
+        rows = ["run_id\toutcome\tpage\tattempts\tdropped"]
+        rows += [f"r{i}\t{'published' if i < 5 else 'failed'}\t배포 절차.md\t{1 if i < 3 else 2}\t0" for i in range(6)]
+        rows += [f"s{i}\t{'published' if i < 2 else 'escalated'}\t배포 절차.md\t3\t1" for i in range(5)]
+        rows += ["t1\tpublished\t코드 리뷰.md\t1\t0", "t2\tfailed\t코드 리뷰.md\t2\t1", "t3\tpublished\truns/T-1.md\t1\t0", ""]
+        report, problems = lint.norm_effect(self.root, "\n".join(rows), "runs.tsv")
+        self.assertEqual(problems, [])
+        self.assertEqual(
+            report,
+            [
+                "norms/배포 절차.md: 들어간 실행 6건 published 83% 평균 시도 1.5, 빠진 실행 5건 published 40% 평균 시도 3.0 (승인 2026-12-08)",
+                "norms/코드 리뷰.md: 판단 불가 (들어간 실행 1건, 빠진 실행 1건. 각 5건 이상일 때만 비교합니다) (승인 2026-12-08)",
+            ],
+        )
+        # 읽지 못한 행이 있으면 표 없이 줄 번호와 사유만 낸다.
+        report, problems = lint.norm_effect(self.root, "page\tdropped\toutcome\tattempts\n배포 절차.md\t2\tpublished\t1\n배포 절차.md\t0\tfailed\t0\n배포 절차.md\t0\n", "runs.tsv")
+        self.assertEqual(report, [])
+        self.assertEqual(
+            problems,
+            [
+                "runs.tsv:2: dropped는 0이나 1이어야 합니다: '2'",
+                "runs.tsv:3: attempts는 1 이상의 정수여야 합니다: '0'",
+                "runs.tsv:4: 열이 2개입니다. 머리줄은 4개입니다",
+            ],
+        )
+        self.assertEqual(lint.norm_effect(self.root, "page\tdropped\n", "-")[1], ["-:1: 머리줄에 outcome, attempts 열이 없습니다"])
+        # 명령줄: 입력이 읽히면 표를 내고 0, 아니면 1. -는 표준 입력.
+        listed = self.root / "runs.tsv"
+        listed.write_text("\n".join(rows), encoding="utf-8")
+        self.assertEqual(lint.main(["--root", str(self.root), "--norm-effect", str(listed)]), 0)
+        with mock.patch("sys.stdin", io.StringIO("page\tdropped\n")):
+            self.assertEqual(lint.main(["--root", str(self.root), "--norm-effect", "-"]), 1)
+
     def test_superseded_page(self):
         old = "---\ntitle: 옛\nsources: [raw/2026-12-08-a.md]\nupdated: 2026-12-08\nsuperseded_by: {by}\n---\n본문\n"
         self.write("wiki/옛.md", old.format(by="가"))

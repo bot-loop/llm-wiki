@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """위키 구조 검사. 글의 내용이 맞는지는 보지 않고, 기계로 확인되는 규칙만 본다.
 
-사용: python3 tools/lint.py [--root 폴더] [--add-raw | --uncited | --stale-norms | --collect-runs 폴더 | --unused-norms 파일 [--since-days 일] | --co-trigger [--max-bytes 바이트]]
+사용: python3 tools/lint.py [--root 폴더] [--add-raw | --uncited | --stale-norms | --collect-runs 폴더 | --unused-norms 파일 [--since-days 일] | --co-trigger [--max-bytes 바이트] | --norm-effect 파일]
 문제가 있으면 `경로: 사유`를 한 줄씩 적고 1로 끝난다.
 """
 from __future__ import annotations
@@ -37,6 +37,9 @@ SOURCE_PREFIX = {"wiki": ("raw/",), "norms": ("raw/", "wiki/")}
 # 일감에는 이 절 제목 가운데 하나가 꼭 있고 (internal/pipeline/prompts.go의 SpecProblem), 두 글자 미만인 제목은 건너뛴다.
 TASK_HEADINGS = ("완료 조건", "acceptance criteria")
 MIN_NORM_TITLE = 2
+# --norm-effect가 받는 TSV의 열. ontology의 context 객체(page, dropped)와 run 객체(outcome, attempts)의 속성 이름이다.
+EFFECT_COLUMNS = ("page", "dropped", "outcome", "attempts")
+MIN_EFFECT_RUNS = 5
 
 LINK = re.compile(r"\[\[([^\]|#]+)")
 DATE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
@@ -374,6 +377,61 @@ def co_trigger(root: Path, max_bytes: int) -> list[str]:
     return found
 
 
+def norm_effect(root: Path, text: str, name: str) -> tuple[list[str], list[str]]:
+    """규범마다 들어간 실행(dropped=0)과 발동했지만 예산 때문에 빠진 실행(dropped=1)의 결과를 나란히 적는다.
+
+    text는 실행마다 문맥에 오른 페이지 한 줄씩의 TSV이고 첫 줄이 머리줄이다. name은 문제 줄에 붙일 입력 이름이다.
+    표만 내고 해석하지 않는다. 한쪽이라도 MIN_EFFECT_RUNS건이 안 되면 판단 불가로 적는다.
+    읽지 못한 행이 있으면 표 없이 그 행들을 돌려준다.
+    """
+    lines = text.splitlines()
+    header = lines[0].split("\t") if lines else []
+    missing = [column for column in EFFECT_COLUMNS if column not in header]
+    if missing:
+        return [], [f"{name}:1: 머리줄에 {', '.join(missing)} 열이 없습니다"]
+    at = {column: header.index(column) for column in EFFECT_COLUMNS}
+    runs: dict[str, dict[str, list[tuple[bool, int]]]] = {}  # 규범 파일 이름 -> dropped -> (published인지, 시도 수)
+    problems: list[str] = []
+    for n, line in enumerate(lines[1:], 2):
+        if not line.strip():
+            continue
+        cells = line.split("\t")
+        if len(cells) < len(header):
+            problems.append(f"{name}:{n}: 열이 {len(cells)}개입니다. 머리줄은 {len(header)}개입니다")
+            continue
+        page, dropped, outcome, attempts = (cells[at[column]].strip() for column in EFFECT_COLUMNS)
+        if dropped not in ("0", "1"):
+            problems.append(f"{name}:{n}: dropped는 0이나 1이어야 합니다: {dropped!r}")
+        elif not (attempts.isascii() and attempts.isdigit() and int(attempts) >= 1):
+            problems.append(f"{name}:{n}: attempts는 1 이상의 정수여야 합니다: {attempts!r}")
+        else:
+            runs.setdefault(nfc(page), {"0": [], "1": []})[dropped].append((outcome == "published", int(attempts)))
+    if problems:
+        return [], problems
+
+    def summary(results: list[tuple[bool, int]]) -> str:
+        published = round(100 * sum(ok for ok, _ in results) / len(results))
+        return f"{len(results)}건 published {published}% 평균 시도 {sum(n for _, n in results) / len(results):.1f}"
+
+    report: list[str] = []
+    for path in sorted((root / "norms").glob("*.md")):
+        found = runs.get(nfc(path.name))
+        if found is None:
+            continue
+        try:
+            meta, _ = read_page(path)
+        except FrontmatterError:
+            continue  # 머리말 문제는 check가 알린다
+        rel = nfc(path.relative_to(root).as_posix())
+        used, dropped = found["0"], found["1"]
+        approved = f"(승인 {meta.get('approved_on', '')})"
+        if len(used) < MIN_EFFECT_RUNS or len(dropped) < MIN_EFFECT_RUNS:
+            report.append(f"{rel}: 판단 불가 (들어간 실행 {len(used)}건, 빠진 실행 {len(dropped)}건. 각 {MIN_EFFECT_RUNS}건 이상일 때만 비교합니다) {approved}")
+        else:
+            report.append(f"{rel}: 들어간 실행 {summary(used)}, 빠진 실행 {summary(dropped)} {approved}")
+    return report, problems
+
+
 def check(root: Path) -> list[str]:
     problems: list[str] = []
     pages: dict[str, str] = {}   # 제목 -> 경로
@@ -529,6 +587,7 @@ def main(argv: list[str]) -> int:
     parser.add_argument("--collect-runs", type=Path, metavar="폴더", help="software-factory의 실행 기록 폴더에서 새 기록을 원본으로 들여온다")
     parser.add_argument("--unused-norms", metavar="파일", help="한 줄에 하나씩 적은 쓰인 규범 파일 이름(-는 표준 입력)에 없는 규범이 있으면 적고 1로 끝난다")
     parser.add_argument("--since-days", type=int, default=90, metavar="일", help="--unused-norms에서 승인한 지 이 날수가 안 된 규범은 적지 않는다 (기본 90)")
+    parser.add_argument("--norm-effect", metavar="파일", help="실행마다 문맥에 오른 페이지의 TSV(-는 표준 입력)로 규범이 들어간 실행과 빠진 실행의 결과를 나란히 적는다. 읽지 못한 행이 있으면 1")
     parser.add_argument("--co-trigger", action="store_true", help="제목이 겹쳐 함께 지시에 들어가는 규범과 그 합이 --max-bytes를 넘는 묶음이 있으면 적고 1로 끝난다")
     parser.add_argument("--max-bytes", type=int, default=8000, metavar="바이트", help="--co-trigger의 문맥 예산. software-factory의 memory.max_bytes (기본 8000)")
     args = parser.parse_args(argv)
@@ -538,6 +597,12 @@ def main(argv: list[str]) -> int:
         for line in found:
             print(line)
         return 1 if found else 0
+    if args.norm_effect is not None:
+        text = sys.stdin.read() if args.norm_effect == "-" else Path(args.norm_effect).read_text(encoding="utf-8")
+        report, problems = norm_effect(args.root, text, args.norm_effect)
+        for line in problems or report:
+            print(line)
+        return 1 if problems else 0
     if args.co_trigger:
         found = co_trigger(args.root, args.max_bytes)
         for line in found:
