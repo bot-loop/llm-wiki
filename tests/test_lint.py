@@ -504,6 +504,26 @@ class LintTest(unittest.TestCase):
             ],
         )
 
+    def test_weak_norms_skips_norms_with_unread_wiki_sources(self):
+        # 근거 관찰 페이지의 근거 원본을 알 수 없으면 그 규범이 약한지 모른다. 모르는 것을 약한 것으로 세지 않는다.
+        self.write("raw/2026-12-08-b.md", "다른 원본")
+        lint.add_raw(self.root)
+        self.write("raw-reading.txt", "raw/2026-12-08-a.md -> 초록만\nraw/2026-12-08-b.md -> 2차\n")
+        self.write("norms/규칙.md", NORM.format(title="규칙", sources="wiki/가.md, raw/2026-12-08-b.md", body="본문"))
+        self.assertEqual(len(lint.weak_norms(self.root)), 1)
+        for page in (
+            "---\ntitle: 가\nupdated: 2026-12-08\n---\n본문\n",  # sources 없음
+            PAGE.format(title="가", sources="", body="본문"),  # sources 비어 있음
+            "본문만\n",  # 머리말 없음
+        ):
+            self.write("wiki/가.md", page)
+            self.assertEqual(lint.weak_norms(self.root), [], page)
+        (self.root / "wiki/가.md").unlink()
+        self.assertEqual(lint.weak_norms(self.root), [])
+        # 근거가 하나도 없는 규범도 약하다고 적지 않는다.
+        self.write("norms/규칙.md", NORM.format(title="규칙", sources="", body="본문"))
+        self.assertEqual(lint.weak_norms(self.root), [])
+
     def test_conflicts_lists_open_conflicts_and_norms_resting_on_them(self):
         body = (
             "## 확인된 것\n\n- 확인한 것\n\n## 어긋나는 것\n\n- 첫 원본은 셋, 둘째 원본은 넷이라고 했다.\n  - 들여쓴 줄은 앞 항목의 일부\n"

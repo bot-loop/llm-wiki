@@ -435,7 +435,8 @@ def weak_norms(root: Path) -> list[str]:
     """근거 사슬 끝의 원본(규범이 적은 원본과 근거 관찰 페이지의 원본)이 모두 약한 방식으로 읽은 것인 규범.
 
     규범은 팩토리의 지시에 들어가므로 초록만 읽은 숫자가 규범의 유일한 근거가 되면 사람이 다시 봐야 한다.
-    읽은 방식이 적히지 않은 원본이 하나라도 있으면 적지 않는다. 모르는 것을 약한 것으로 세지 않는다.
+    읽은 방식이 적히지 않은 원본이나, 근거 원본을 읽지 못한 관찰 페이지(머리말이 깨졌거나 sources가 없거나 파일이 없음)가
+    하나라도 있으면 적지 않는다. 모르는 것을 약한 것으로 세지 않는다.
     """
     ways, problems = read_reading(root)
     page_sources: dict[str, list[str]] = {}  # 관찰 페이지의 경로 -> 근거 원본
@@ -444,7 +445,8 @@ def weak_norms(root: Path) -> list[str]:
             meta, _ = read_page(path)
         except FrontmatterError:
             continue  # 목차이거나, 머리말 문제는 check가 알린다
-        page_sources[nfc(path.relative_to(root).as_posix())] = meta.get("sources", [])
+        if meta.get("sources"):
+            page_sources[nfc(path.relative_to(root).as_posix())] = meta["sources"]
     for path in sorted((root / "norms").glob("*.md")):
         try:
             meta, _ = read_page(path)
@@ -452,6 +454,8 @@ def weak_norms(root: Path) -> list[str]:
             continue
         if "superseded_by" in meta:
             continue  # 대체된 규범은 software-factory가 문맥에 넣지 않는다
+        if any(src.startswith("wiki/") and src not in page_sources for src in meta.get("sources", [])):
+            continue  # 근거 원본을 읽지 못한 관찰 페이지가 있으면 약한지 모른다
         ends: set[str] = set()
         for src in meta.get("sources", []):
             ends.update(page_sources.get(src, []) if src.startswith("wiki/") else [src])
