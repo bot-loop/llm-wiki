@@ -49,6 +49,7 @@ GitHub Actions(`.github/workflows/ci.yml`)가 main에 push할 때와 PR마다 �
   3. 사람이 그 일감을 `ready`로 올리면 에이전트가 관찰 페이지를 쓰고 검토 요청을 올린다. 병합은 사람이 한다.
 - 규범이 근거로 삼은 관찰 페이지가 승인한 날(`approved_on`) 뒤에 고쳐지면(`updated`) 규범이 낡았을 수 있다. `factory scout`가 점검 `python3 tools/lint.py --stale-norms`를 돌려 그런 규범이 있으면 `draft` 일감을 만든다. 이 일감은 사람이 푼다. 규범을 다시 읽어 고치거나 그대로 두고 `approved_on`을 근거의 `updated` 이후 날짜로 올린다. `norms/`는 보호 경로라서 `ready`로 올려도 에이전트는 풀지 못하고 멈춘다. 구조 검사에는 넣지 않았다. 넣으면 에이전트가 관찰 페이지를 고칠 때마다 검증이 실패한다.
 - 이 저장소도 software-factory의 대상이 될 수 있다(`.factory.yaml`). 그때 `norms/`, `tools/`, `tests/`, `raw/MANIFEST`, `retired-terms.txt`, `AGENTS.md`, `CLAUDE.md`는 보호 경로라서 에이전트가 바꾸면 멈춘다. 규범으로 올리는 일과 검사 기준을 바꾸는 일은 사람이 한다.
+- 에이전트에게 맡길 일감은 이슈 양식 「에이전트 일감」(`.github/ISSUE_TEMPLATE/agent-task.md`)으로 쓴다.
 
 ## 확인한 것 (2026-12-09)
 
