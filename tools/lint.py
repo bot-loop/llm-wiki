@@ -46,6 +46,8 @@ SOURCE_PREFIX = {"wiki": ("raw/",), "norms": ("raw/", "wiki/")}
 # 일감에는 이 절 제목 가운데 하나가 꼭 있고 (internal/pipeline/prompts.go의 SpecProblem), 두 글자 미만인 제목은 건너뛴다.
 TASK_HEADINGS = ("완료 조건", "acceptance criteria")
 MIN_NORM_TITLE = 2
+# Go strings.TrimSpace가 지우는 글자(unicode.IsSpace). 파이썬 strip()은 여기에 \x1c~\x1f를 더 지운다.
+GO_SPACE = "\t\n\v\f\r \x85\xa0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a\u2028\u2029\u202f\u205f\u3000"
 # --norm-effect가 받는 TSV의 열. ontology의 context 객체(page, dropped)와 run 객체(outcome, attempts)의 속성 이름이다.
 EFFECT_COLUMNS = ("page", "dropped", "outcome", "attempts")
 # software-factory의 실행 결과 값 (internal/core/core.go의 Outcome 상수). 다른 값은 오타일 수 있어 실패로 세지 않는다.
@@ -637,7 +639,7 @@ def co_trigger(root: Path, max_bytes: int) -> list[str]:
         title = nfc(path.stem)
         if "superseded_by" in meta or len(title) < MIN_NORM_TITLE:
             continue  # software-factory가 문맥에 넣지 않는 규범
-        text = path.read_bytes().decode("utf-8").strip()
+        text = path.read_bytes().decode("utf-8").strip(GO_SPACE)
         sizes[title] = len(f"## {path.name}\n\n{text}\n\n".encode("utf-8"))
     found: list[str] = []
     for title in sorted(sizes):

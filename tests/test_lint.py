@@ -361,6 +361,20 @@ class LintTest(unittest.TestCase):
                 (self.root / f"norms/{title}.md").unlink()
         self.assertEqual(lint.go_lower("İzmir ΟΔΟΣ API"), "izmir οδοσ api")
 
+    def test_co_trigger_trims_like_go(self):
+        # 팩토리는 Go strings.TrimSpace로 파일 앞뒤의 공백(유니코드 White_Space)만 지운다. \x1c는 남기고 \u3000은 지운다.
+        self.write("norms/배포 절차.md", NORM.format(title="배포 절차", sources="wiki/가.md", body="본문"))
+        self.write("norms/배포.md", NORM.format(title="배포", sources="wiki/가.md", body="본문\n\x1c\n\u3000"))
+        total = sum(
+            len(f"## {title}.md\n\n{text}\n\n".encode("utf-8"))
+            for title, text in (
+                ("배포 절차", NORM.format(title="배포 절차", sources="wiki/가.md", body="본문").rstrip("\n")),
+                ("배포", NORM.format(title="배포", sources="wiki/가.md", body="본문\n\x1c").rstrip("\n")),
+            )
+        )
+        self.assertTrue(any(f"합이 {total}바이트입니다" in line for line in lint.co_trigger(self.root, total - 1)))
+        self.assertFalse(any("합이" in line for line in lint.co_trigger(self.root, total)))
+
     def test_norm_effect_compares_runs_with_and_without_the_norm(self):
         self.write("norms/배포 절차.md", NORM.format(title="배포 절차", sources="wiki/가.md", body="본문"))
         self.write("norms/코드 리뷰.md", NORM.format(title="코드 리뷰", sources="wiki/가.md", body="본문"))
