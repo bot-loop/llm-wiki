@@ -279,6 +279,7 @@ class LintTest(unittest.TestCase):
         self.assertEqual(lint.links(tilde), ["밖"])
         longer = "```\n[[안]]\n`````\n[[밖]]"
         self.assertEqual(lint.links(longer), ["밖"])
+        self.assertEqual(lint.links("~~~~\n~~~\n[[안]]\n~~~~\n[[밖]]"), ["밖"])
         # 여는 줄 뒤에 백틱이 더 있으면 펜스가 아니라 인라인 코드다.
         self.assertEqual(lint.links("```a`b\n[[밖]]"), ["밖"])
         self.write("wiki/가.md", PAGE.format(title="가", sources="raw/2026-12-08-a.md", body=nested.replace("[[밖]]", "")))
