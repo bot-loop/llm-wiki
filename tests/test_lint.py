@@ -230,8 +230,8 @@ class LintTest(unittest.TestCase):
         self.write("wiki/가.md", PAGE.format(title="가", sources="raw/2026-12-08-a.md", body=body))
         found = [p for p in self.problems() if "본문이 적은 원본" in p]
         self.assertEqual(found, [
-            "wiki/가.md: 본문이 적은 원본 raw/2026-12-08-b.md가 sources에 없습니다. sources에 더하거나 본문에서 빼세요",
-            "wiki/가.md: 본문이 적은 원본 raw/2026-12-09-없는-원본.md가 sources에 없습니다. sources에 더하거나 본문에서 빼세요",
+            "wiki/가.md: 본문이 적은 원본 raw/2026-12-08-b.md가 sources에 없습니다. sources에 더하거나 본문에서 빼세요. 이름 규칙 예시라면 펜스 코드 블록(```)에 두세요",
+            "wiki/가.md: 본문이 적은 원본 raw/2026-12-09-없는-원본.md가 sources에 없습니다. sources에 더하거나 본문에서 빼세요. 이름 규칙 예시라면 펜스 코드 블록(```)에 두세요",
         ])
         self.write("wiki/가.md", PAGE.format(title="가", sources="raw/2026-12-08-a.md, raw/2026-12-08-b.md", body=body.replace("(raw/2026-12-09-없는-원본.md)", "")))
         self.assertEqual(self.problems(), [])
@@ -250,6 +250,20 @@ class LintTest(unittest.TestCase):
         self.write("wiki/가.md", PAGE.format(title="가", sources="raw/2026-12-08-a.md, raw/2026-12-08-조사.md", body=body))
         found = [p for p in self.problems() if "본문이 적은 원본" in p]
         self.assertEqual([p.split(" sources에")[0] for p in found], ["wiki/가.md: 본문이 적은 원본 raw/2026-12-09-없는 원본.md가"])
+
+    def test_body_cite_skips_raw_inside_urls(self):
+        # 다른 저장소의 원본 URL은 이 위키의 근거가 될 수 없어 세지 않는다. 상대 경로는 센다.
+        body = (
+            "참고 https://github.com/someone/wiki/blob/main/raw/2026-11-01-notes.md\n"
+            "[링크](https://example.com/raw/2026-11-02-b.md), <http://example.com/x/raw/2026-11-03-c.md>\n"
+            "[여기](../raw/2026-12-09-없는.md)"
+        )
+        self.write("wiki/가.md", PAGE.format(title="가", sources="raw/2026-12-08-a.md", body=body))
+        found = [p for p in self.problems() if "본문이 적은 원본" in p]
+        self.assertEqual([p.split(" sources에")[0] for p in found], ["wiki/가.md: 본문이 적은 원본 raw/2026-12-09-없는.md가"])
+        # 인라인 코드 안의 이름 규칙 예시는 센다(이슈 #85). 문제 줄이 펜스 블록으로 옮기는 길을 알린다.
+        self.write("wiki/가.md", PAGE.format(title="가", sources="raw/2026-12-08-a.md", body="예: `raw/2026-12-08-무엇.md`처럼 짓는다"))
+        self.assertEqual(self.problems(), ["wiki/가.md: 본문이 적은 원본 raw/2026-12-08-무엇.md가 sources에 없습니다. sources에 더하거나 본문에서 빼세요. 이름 규칙 예시라면 펜스 코드 블록(```)에 두세요"])
 
     def test_page_in_subfolder(self):
         for d in ("wiki/sub", "norms/sub", "norms/runs"):

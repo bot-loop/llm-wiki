@@ -58,6 +58,8 @@ MIN_EFFECT_RUNS = 5
 LINK = re.compile(r"\[\[([^\]|#]+)")
 # 본문이 적은 원본 경로. 이름 규칙(RAW_NAME)의 날짜가 붙은 것만 본다. 인라인 코드 안도 센다.
 RAW_CITE = re.compile(r"(?<![A-Za-z0-9_])raw/\d{4}-\d{2}-\d{2}-[^\s`'\"()\[\],]*?\.md")
+# 원본 경로 앞이 `://`가 든 URL이면 다른 저장소의 원본이라 인용으로 세지 않는다.
+URL_BEFORE = re.compile(r"://\S*$")
 DATE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 RAW_NAME = re.compile(r"^raw/(\d{4}-\d{2}-\d{2})-[^/]+\.md$")
 FENCE = re.compile(r"^(```|~~~)")
@@ -194,8 +196,10 @@ def raw_mentions(body: str) -> list[str]:
         if FENCE.match(line.strip()):
             in_code = not in_code
         elif not in_code:
-            for name in RAW_CITE.findall(line):
-                name = nfc(urllib.parse.unquote(name))
+            for m in RAW_CITE.finditer(line):
+                if URL_BEFORE.search(line, 0, m.start()):
+                    continue
+                name = nfc(urllib.parse.unquote(m.group()))
                 if name not in found:
                     found.append(name)
     return found
@@ -959,7 +963,7 @@ def check(root: Path) -> list[str]:
             # 본문이 적은 원본이 sources에 없으면 --uncited, --weak-norms, --compression이 그 근거를 세지 못한다.
             for src in raw_mentions(body):
                 if src not in sources:
-                    problems.append(f"{rel}: 본문이 적은 원본 {src}가 sources에 없습니다. sources에 더하거나 본문에서 빼세요")
+                    problems.append(f"{rel}: 본문이 적은 원본 {src}가 sources에 없습니다. sources에 더하거나 본문에서 빼세요. 이름 규칙 예시라면 펜스 코드 블록(```)에 두세요")
             # 링크의 대상 이름은 옛 기록 페이지의 제목일 수 있으므로 빼고 본다.
             text = LINK.sub("", f"{title}\n{body}")
             declared = meta.get("old_terms", [])
