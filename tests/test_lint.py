@@ -1106,5 +1106,83 @@ class LintTest(unittest.TestCase):
         self.assertEqual(lint.main(["--root", str(self.root)]), 1)
 
 
+# 가짜 비밀값. 소스에 글자 그대로 두면 GitHub push protection과 비밀값 검사에 걸리므로 이어 붙여 만든다.
+FAKE = {
+    "GitHub 토큰": "gh" + "p_" + "a1B2" * 9,
+    "GitHub 세분화 토큰": "github" + "_pat_" + "11ABCDEFG0" * 3,
+    "sk- 키": "s" + "k-ant-api03-" + "x9" * 12,
+    "Slack 토큰": "xo" + "xb-" + "1234567890-abcdef",
+    "AWS 액세스 키": "AK" + "IA" + "Q3EGRIM7WZ5TXN4P",
+    "개인 키": "-----BEGIN " + "OPENSSH PRIVATE" + " KEY-----",
+    "비밀번호 대입": "pass" + "word=" + "hunter2hunter2",
+}
+
+
+class SecretTest(unittest.TestCase):
+    setUp = LintTest.setUp
+    write = LintTest.write
+
+    def main(self, *args):
+        out = io.StringIO()
+        with mock.patch("sys.stdout", out):
+            code = lint.main(["--root", str(self.root), *args])
+        return code, out.getvalue()
+
+    def assertNoValue(self, out):
+        for value in FAKE.values():
+            self.assertNotIn(value, out)
+
+    def test_secret_hits_names_kind_and_line(self):
+        for kind, value in FAKE.items():
+            self.assertEqual(lint.secret_hits(f"첫 줄\n앞 {value} 뒤\n"), [(2, kind)], kind)
+
+    def test_secret_hits_ignores_mentions_and_placeholders(self):
+        # 조사 자료와 규칙 글이 패턴을 낱말로 적는 꼴.
+        text = (
+            "토큰 접두사 `ghp_`, `github_pat_`, `sk-`, `xox[bp]-`, `AKIA`\n"
+            "-----BEGIN … PRIVATE KEY-----\n"
+            "`password=` 같은 것, password=$GH_TOKEN, password=***, password=<값>, pwd: 짧음\n"
+            "task-management-for-everyone-in-the-team, risk-assessment-and-review-items\n"
+        )
+        self.assertEqual(lint.secret_hits(text), [])
+
+    def test_add_raw_refuses_raw_with_secret(self):
+        self.write("raw/2026-12-14-b.md", "# 메모\n\n토큰: " + FAKE["GitHub 토큰"] + "\n")
+        self.write("raw/2026-12-14-c.md", "깨끗한 원본\n")
+        code, out = self.main("--add-raw")
+        self.assertEqual(code, 1)
+        self.assertIn("등록: raw/2026-12-14-c.md", out)
+        self.assertIn("raw/2026-12-14-b.md:3: 비밀값으로 보이는 글자(GitHub 토큰)", out)
+        self.assertNoValue(out)
+        self.assertEqual(sorted(lint.read_manifest(self.root)), ["raw/2026-12-08-a.md", "raw/2026-12-14-c.md"])
+        # 등록 전이라 고칠 수 있다. 고치면 등록된다.
+        self.write("raw/2026-12-14-b.md", "# 메모\n\n토큰: (지움)\n")
+        code, out = self.main("--add-raw")
+        self.assertEqual((code, out), (0, "등록: raw/2026-12-14-b.md\n"))
+
+    def test_collect_runs_refuses_records_with_secret(self):
+        runs = self.root / "norms" / "runs"
+        runs.mkdir()
+        (runs / "T-1.md").write_text("### 첫 실행\n", encoding="utf-8")
+        self.assertEqual(lint.collect_runs(self.root, runs, "2026-12-09"), ["raw/2026-12-09-실행-T-1.md"])
+        # 덧붙은 기록에 비밀값이 있다. 줄 번호는 기록 파일 안의 줄이다.
+        (runs / "T-1.md").write_text("### 첫 실행\n### 둘째 실행\n\n" + FAKE["개인 키"] + "\n", encoding="utf-8")
+        (runs / "T-2.md").write_text("### 첫 실행\n", encoding="utf-8")
+        code, out = self.main("--collect-runs", str(runs))
+        self.assertEqual(code, 1)
+        self.assertIn("등록: raw/", out)
+        self.assertIn(f"{runs / 'T-1.md'}:4: 비밀값으로 보이는 글자(개인 키)", out)
+        self.assertNoValue(out)
+        raws = sorted(p.name for p in (self.root / "raw").iterdir())
+        self.assertEqual([n for n in raws if "T-1" in n], ["2026-12-09-실행-T-1.md"])
+        self.assertTrue(any("T-2" in n for n in raws))
+        self.assertEqual(lint.check(self.root), [])
+        # 기록을 고치면 들여온다.
+        (runs / "T-1.md").write_text("### 첫 실행\n### 둘째 실행\n\n(지움)\n", encoding="utf-8")
+        code, out = self.main("--collect-runs", str(runs))
+        self.assertEqual(code, 0)
+        self.assertIn("실행-T-1", out)
+
+
 if __name__ == "__main__":
     unittest.main()
