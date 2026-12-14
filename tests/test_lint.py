@@ -855,12 +855,19 @@ class LintTest(unittest.TestCase):
         for name in ("나", "다", "라", "마", "옛"):
             (self.root / "wiki" / f"{name}.md").unlink()
         (self.root / "norms" / "규칙.md").unlink()
-        today = lint.datetime.date.today()
-        for days, code in ((180, 1), (179, 0)):
-            updated = (today - lint.datetime.timedelta(days=days)).isoformat()
-            self.write("wiki/가.md", page.format(title="가", updated=updated, body="본문"))
-            self.assertEqual(lint.main(["--root", str(self.root), "--cold"]), code, days)
-        self.assertEqual(lint.main(["--root", str(self.root), "--cold", "179"]), 1)
+        # main이 부르는 오늘도 같은 날로 고정한다. 테스트와 main이 따로 오늘을 구하면 그 사이 자정이 지날 때 하루 어긋난다.
+        class Today(lint.datetime.date):
+            @classmethod
+            def today(cls):
+                return cls(2026, 12, 18)
+
+        today = Today.today()
+        with mock.patch.object(lint.datetime, "date", Today):
+            for days, code in ((180, 1), (179, 0)):
+                updated = (today - lint.datetime.timedelta(days=days)).isoformat()
+                self.write("wiki/가.md", page.format(title="가", updated=updated, body="본문"))
+                self.assertEqual(lint.main(["--root", str(self.root), "--cold"]), code, days)
+            self.assertEqual(lint.main(["--root", str(self.root), "--cold", "179"]), 1)
         for bad in ("0", "-1"):
             with mock.patch("sys.stderr", io.StringIO()), self.assertRaises(SystemExit) as raised:
                 lint.main(["--root", str(self.root), "--cold", bad])
