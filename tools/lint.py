@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """위키 구조 검사. 글의 내용이 맞는지는 보지 않고, 기계로 확인되는 규칙만 본다.
 
-사용: python3 tools/lint.py [--root 폴더] [--add-raw | --uncited | --stale-norms | --collect-runs 폴더 | --unused-norms 파일 [--since-days 일] | --co-trigger [--max-bytes 바이트] | --norm-effect 파일 | --overdue | --weak-norms | --conflicts | --candidates | --compression | --similar | --orphans | --cold [일] | --newer-sources]
+사용: python3 tools/lint.py [--root 폴더] [--add-raw | --uncited | --stale-norms | --collect-runs 폴더 | --unused-norms 파일 [--since-days 일] | --co-trigger [--max-bytes 바이트] | --norm-effect 파일 | --overdue | --weak-norms | --conflicts | --candidates | --compression | --similar | --orphans | --cold [일] | --newer-sources | --superseded]
 문제가 있으면 `경로: 사유`를 한 줄씩 적고 1로 끝난다.
 """
 from __future__ import annotations
@@ -737,6 +737,33 @@ def newer_sources(root: Path) -> list[str]:
     return found
 
 
+def superseded(root: Path) -> tuple[list[str], list[str]]:
+    """대체된 페이지마다 대신하는 페이지 한 줄(이력)과, 대체한 옛 페이지를 본문에서 가리키지 않는 대신하는 페이지.
+
+    받아들인 기록은 고치지 않고 대체하며 두 기록이 서로 가리켜야 무엇이 언제 바뀌었는지 남는다.
+    대체된 쪽의 superseded_by는 구조 검사가 보고, 이 점검은 반대 방향을 본다. 대상이 없는 superseded_by는 check가 알린다.
+    """
+    pages: dict[str, tuple[str, dict, str]] = {}  # 제목 -> (경로, 머리말, 본문)
+    for d in PAGE_DIRS:
+        for path in sorted((root / d).glob("*.md")):
+            try:
+                meta, body = read_page(path)
+            except FrontmatterError:
+                continue  # 목차이거나, 머리말 문제는 check가 알린다
+            pages.setdefault(nfc(path.stem), (nfc(path.relative_to(root).as_posix()), meta, body))
+    history: list[str] = []
+    missing: list[str] = []
+    for title, (rel, meta, _) in sorted(pages.items(), key=lambda item: item[1][0]):
+        by = meta.get("superseded_by")
+        if by is None or by == title or by not in pages:
+            continue
+        by_rel, _, by_body = pages[by]
+        history.append(f"{rel}: {by_rel}가 대신합니다")
+        if title not in links(by_body):
+            missing.append(f"{by_rel}: 대체한 페이지 [[{title}]]을 본문에서 가리키지 않습니다. 무엇이 바뀌었는지 경위를 적으며 [[{title}]]으로 이으세요")
+    return history, sorted(missing)
+
+
 def positive_days(text: str) -> int:
     days = int(text)
     if days < 1:
@@ -1006,6 +1033,7 @@ def main(argv: list[str]) -> int:
     task.add_argument("--orphans", action="store_true", help="목차 말고 들어오는 링크가 없는 관찰 페이지가 있으면 적고 1로 끝난다")
     task.add_argument("--cold", nargs="?", const=180, type=positive_days, metavar="일", help="updated가 이 날수(기본 180) 이상 지났고 목차 말고 가리키는 페이지도 근거로 삼은 규범도 없는 관찰 페이지가 있으면 적고 1로 끝난다")
     task.add_argument("--newer-sources", action="store_true", help="관찰 페이지보다 나중에 들어와 그 제목을 언급하는 원본이 있으면 적고 1로 끝난다")
+    task.add_argument("--superseded", action="store_true", help="대체된 페이지와 대신하는 페이지를 적고, 대체한 페이지를 본문에서 가리키지 않는 대신하는 페이지가 있으면 1로 끝난다")
     task.add_argument("--weak-norms", action="store_true", help=f"근거 원본이 모두 약한 방식으로 읽은 것({READING}에 적은 초록만, 검색 발췌, 2차)인 규범이 있으면 적고 1로 끝난다")
     task.add_argument("--overdue", action="store_true", help="재확인 기한(review_after)이 지난 페이지가 있으면 적고 1로 끝난다")
     task.add_argument("--norm-effect", metavar="파일", help="실행마다 문맥에 오른 페이지의 TSV(-는 표준 입력)로 규범이 들어간 실행과 빠진 실행의 결과를 나란히 적는다. 읽지 못한 행이 있으면 1")
@@ -1055,6 +1083,11 @@ def main(argv: list[str]) -> int:
         for line in found:
             print(line)
         return 1 if found else 0
+    if args.superseded:
+        history, missing = superseded(args.root)
+        for line in history + missing:
+            print(line)
+        return 1 if missing else 0
     if args.weak_norms:
         found = weak_norms(args.root)
         for line in found:
