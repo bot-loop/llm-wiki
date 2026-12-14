@@ -746,6 +746,28 @@ class LintTest(unittest.TestCase):
         self.write("raw/2026-12-08-c.md", "x" * (size - 1))
         self.assertEqual(len(lint.compression(self.root)[0]), 1)
 
+    def test_orphans_lists_pages_without_inbound_links(self):
+        # 목차만 가리키는 페이지는 고아다.
+        self.assertEqual(lint.orphans(self.root), ["wiki/가.md: 목차 말고 이 페이지를 가리키는 페이지가 없습니다. 관련 페이지에서 [[가]]로 잇거나 superseded_by로 대체 표시를 하세요"])
+        self.assertEqual(lint.main(["--root", str(self.root), "--orphans"]), 1)
+        page = "---\ntitle: {title}\nsources: [raw/2026-12-08-a.md]\nupdated: 2026-12-08\n{extra}---\n{body}\n"
+        self.write("wiki/가.md", page.format(title="가", extra="", body="자기 자신 [[가]]\n```\n[[나]]\n```"))
+        self.write("wiki/나.md", page.format(title="나", extra="", body="[[다]]"))
+        self.write("wiki/다.md", page.format(title="다", extra="", body="[[나]]"))
+        self.write("wiki/옛.md", page.format(title="옛", extra="superseded_by: 다\n", body="[[가]]"))
+        self.write("norms/규칙.md", NORM.format(title="규칙", sources="wiki/나.md", body="본문"))
+        self.write("wiki/index.md", "# 목차\n- [[가]]\n- [[나]]\n- [[다]]\n- [[옛]]\n- [[규칙]]\n")
+        self.assertEqual(self.problems(), [])
+        # 자기 링크, 코드 블록 안의 링크, 대체된 페이지의 링크는 세지 않는다. 규범과 대체된 페이지는 목록에 나오지 않는다.
+        self.assertEqual([line.split(":")[0] for line in lint.orphans(self.root)], ["wiki/가.md"])
+        # 규범의 본문 링크는 센다.
+        self.write("norms/규칙.md", NORM.format(title="규칙", sources="wiki/나.md", body="[[가]]"))
+        self.assertEqual(lint.orphans(self.root), [])
+        self.assertEqual(lint.main(["--root", str(self.root), "--orphans"]), 0)
+        # 대체된 규범의 링크는 세지 않는다.
+        self.write("norms/규칙.md", NORM.format(title="규칙", sources="wiki/나.md", body="[[가]]").replace("---\n[[가]]", "superseded_by: 다\n---\n[[가]]"))
+        self.assertEqual([line.split(":")[0] for line in lint.orphans(self.root)], ["wiki/가.md"])
+
     def test_similar_pages_lists_near_duplicate_pages(self):
         body = "\n".join(f"- {n}번째 실행에서 검증 명령이 {n * 7}초 걸렸고 재작업은 {n % 3}번이었다." for n in range(1, 11))
         self.write("wiki/배포 기록.md", PAGE.format(title="배포 기록", sources="raw/2026-12-08-a.md", body=body))
@@ -862,6 +884,7 @@ class LintTest(unittest.TestCase):
             ["--similar", "--norm-effect", "-"],
             ["--max-bytes", "100"],
             ["--overdue", "--max-bytes", "100"],
+            ["--orphans", "--similar"],
         ):
             with mock.patch("sys.stderr", io.StringIO()) as err, self.assertRaises(SystemExit) as raised:
                 lint.main(["--root", str(self.root), *options])
