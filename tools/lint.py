@@ -794,6 +794,12 @@ def check(root: Path) -> list[str]:
                     problems.append(f"{rel}: 근거 {src}는 {' 또는 '.join(SOURCE_PREFIX[kind])} 아래여야 합니다")
                 elif src not in present and not (root / src).is_file():
                     problems.append(f"{rel}: 근거 {src}가 없습니다")
+                # 원본 이름의 날짜는 원본이 들어온 날이라 그 원본을 요약한 페이지는 그 전에 고쳐졌을 수 없다.
+                # 날짜 문제는 위에서 알렸으므로 updated가 달력의 날짜일 때만 견준다.
+                came = RAW_NAME.match(src)
+                updated = meta.get("updated", "")
+                if came and DATE.match(updated) and on_calendar(updated) and updated < came.group(1):
+                    problems.append(f"{rel}: updated({updated})가 근거 {src}의 날짜({came.group(1)})보다 이릅니다. 근거를 더한 날로 updated를 고치세요")
             # 링크의 대상 이름은 옛 기록 페이지의 제목일 수 있으므로 빼고 본다.
             text = LINK.sub("", f"{title}\n{body}")
             declared = meta.get("old_terms", [])
