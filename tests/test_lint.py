@@ -265,6 +265,21 @@ class LintTest(unittest.TestCase):
         self.write("wiki/가.md", PAGE.format(title="가", sources="raw/2026-12-08-a.md", body="예: `raw/2026-12-08-무엇.md`처럼 짓는다"))
         self.assertEqual(self.problems(), ["wiki/가.md: 본문이 적은 원본 raw/2026-12-08-무엇.md가 sources에 없습니다. sources에 더하거나 본문에서 빼세요. 이름 규칙 예시라면 펜스 코드 블록(```)에 두세요"])
 
+    def test_fences_close_like_commonmark(self):
+        # 펜스는 여는 줄과 같은 글자로, 여는 길이 이상일 때만 닫힌다. 링크와 원본 경로가 같은 판정을 쓴다.
+        nested = "````md\n```\nraw/2026-12-08-안.md [[안]]\n```\n````\nraw/2026-12-08-밖.md [[밖]]"
+        self.assertEqual(lint.raw_mentions(nested), ["raw/2026-12-08-밖.md"])
+        self.assertEqual(lint.links(nested), ["밖"])
+        tilde = "~~~\n```\n~~~\nraw/2026-12-08-밖.md [[밖]]"
+        self.assertEqual(lint.raw_mentions(tilde), ["raw/2026-12-08-밖.md"])
+        self.assertEqual(lint.links(tilde), ["밖"])
+        longer = "```\n[[안]]\n`````\n[[밖]]"
+        self.assertEqual(lint.links(longer), ["밖"])
+        # 여는 줄 뒤에 백틱이 더 있으면 펜스가 아니라 인라인 코드다.
+        self.assertEqual(lint.links("```a`b\n[[밖]]"), ["밖"])
+        self.write("wiki/가.md", PAGE.format(title="가", sources="raw/2026-12-08-a.md", body=nested.replace("[[밖]]", "")))
+        self.assertEqual([p.split(" sources에")[0] for p in self.problems()], ["wiki/가.md: 본문이 적은 원본 raw/2026-12-08-밖.md가"])
+
     def test_page_in_subfolder(self):
         for d in ("wiki/sub", "norms/sub", "norms/runs"):
             (self.root / d).mkdir()

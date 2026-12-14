@@ -62,7 +62,7 @@ RAW_CITE = re.compile(r"(?<![A-Za-z0-9_])raw/\d{4}-\d{2}-\d{2}-[^\s`'\"()\[\],]*
 URL_BEFORE = re.compile(r"://\S*$")
 DATE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 RAW_NAME = re.compile(r"^raw/(\d{4}-\d{2}-\d{2})-[^/]+\.md$")
-FENCE = re.compile(r"^(```|~~~)")
+FENCE = re.compile(r"^(`{3,}|~{3,})")
 # software-factory는 실행 기록 하나를 `### 때 결과` 줄로 시작한다 (internal/localmd/memory.go의 Record).
 RECORD = re.compile(r"^(?=### )", re.M)
 RUN_RAW = "-실행-"
@@ -175,15 +175,31 @@ def page_files(root: Path, d: str) -> list[Path]:
     return [path for path in sorted((root / d).glob("*.md")) if nfc(path.relative_to(root).as_posix()) != INDEX]
 
 
+def prose_lines(body: str) -> list[str]:
+    """코드 블록 밖의 줄. 펜스 줄은 빼고, 줄 앞뒤 공백은 보지 않는다.
+
+    CommonMark처럼 펜스는 여는 줄과 같은 글자(` 또는 ~)로 여는 길이 이상이고 그 글자뿐인 줄에서만 닫힌다.
+    백틱 펜스의 여는 줄 뒤에 백틱이 더 있으면 펜스가 아니라 인라인 코드다.
+    """
+    found: list[str] = []
+    fence = ""
+    for line in body.split("\n"):
+        stripped = line.strip()
+        if fence:
+            if len(stripped) >= len(fence) and stripped == fence[0] * len(stripped):
+                fence = ""
+            continue
+        m = FENCE.match(stripped)
+        if m and not (m.group(1)[0] == "`" and "`" in stripped[len(m.group(1)):]):
+            fence = m.group(1)
+        else:
+            found.append(line)
+    return found
+
+
 def links(body: str) -> list[str]:
     """코드 블록 밖의 [[이름]] 링크."""
-    found, in_code = [], False
-    for line in body.split("\n"):
-        if FENCE.match(line.strip()):
-            in_code = not in_code
-        elif not in_code:
-            found += [name.strip() for name in LINK.findall(line)]
-    return found
+    return [name.strip() for line in prose_lines(body) for name in LINK.findall(line)]
 
 
 def raw_mentions(body: str) -> list[str]:
@@ -191,17 +207,14 @@ def raw_mentions(body: str) -> list[str]:
 
     링크에 퍼센트 인코딩으로 적은 이름(GitHub가 한글 이름을 이렇게 적는다)은 풀고 조합형으로 맞춰 sources와 같은 글자로 만든다.
     """
-    found, in_code = [], False
-    for line in body.split("\n"):
-        if FENCE.match(line.strip()):
-            in_code = not in_code
-        elif not in_code:
-            for m in RAW_CITE.finditer(line):
-                if URL_BEFORE.search(line, 0, m.start()):
-                    continue
-                name = nfc(urllib.parse.unquote(m.group()))
-                if name not in found:
-                    found.append(name)
+    found: list[str] = []
+    for line in prose_lines(body):
+        for m in RAW_CITE.finditer(line):
+            if URL_BEFORE.search(line, 0, m.start()):
+                continue
+            name = nfc(urllib.parse.unquote(m.group()))
+            if name not in found:
+                found.append(name)
     return found
 
 
@@ -498,13 +511,9 @@ def weak_norms(root: Path) -> list[str]:
 def section_items(body: str, heading: str) -> list[str]:
     """`## heading` 절에서 줄 맨 앞이 `- `인 항목의 글. 들여쓴 줄은 앞 항목의 일부라 세지 않고, 코드 블록 안은 보지 않는다."""
     items: list[str] = []
-    inside = in_code = False
-    for line in body.split("\n"):
-        if FENCE.match(line.strip()):
-            in_code = not in_code
-        elif in_code:
-            continue
-        elif line.startswith("## "):
+    inside = False
+    for line in prose_lines(body):
+        if line.startswith("## "):
             inside = line[3:].strip() == heading
         elif inside and line.startswith("- "):
             items.append(line[2:].strip())
