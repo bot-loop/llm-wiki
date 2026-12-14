@@ -768,6 +768,21 @@ class LintTest(unittest.TestCase):
         self.write("norms/규칙.md", NORM.format(title="규칙", sources="wiki/나.md", body="[[가]]").replace("---\n[[가]]", "superseded_by: 다\n---\n[[가]]"))
         self.assertEqual([line.split(":")[0] for line in lint.orphans(self.root)], ["wiki/가.md"])
 
+    def test_index_with_frontmatter_is_not_a_page(self):
+        # 구조 검사는 목차를 경로로 빼고 머리말을 따지지 않는다. 점검들도 머리말과 상관없이 목차를 페이지로 세지 않는다.
+        index = "---\ntitle: index\nsources: [raw/2026-12-08-a.md]\nupdated: 2026-12-08\n{extra}---\n# 목차\n- [[가]]\n"
+        self.write("wiki/index.md", index.format(extra=""))
+        self.write("raw/2026-12-09-새.md", "index를 다시 봤다")
+        lint.add_raw(self.root)
+        self.assertEqual(self.problems(), [])
+        self.assertEqual([line.split(":")[0] for line in lint.orphans(self.root)], ["wiki/가.md"])
+        self.assertEqual([line.split(":")[0] for line in lint.cold(self.root, lint.datetime.date(2026, 12, 18), 10)], ["wiki/가.md"])
+        self.assertEqual(lint.newer_sources(self.root), [])
+        self.assertTrue(lint.compression(self.root)[1].startswith("wiki/: 관찰 페이지 1개"))
+        self.write("wiki/index.md", index.format(extra="superseded_by: 가\n"))
+        self.assertEqual(self.problems(), [])
+        self.assertEqual(lint.superseded(self.root), ([], []))
+
     def test_cold_lists_old_unused_pages(self):
         page = "---\ntitle: {title}\nsources: [raw/2026-12-08-a.md]\nupdated: {updated}\n---\n{body}\n"
         self.write("wiki/가.md", page.format(title="가", updated="2026-12-08", body="본문"))
