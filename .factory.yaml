@@ -8,6 +8,10 @@ checks:
     run: python3 tools/lint.py --stale-norms
   - name: 재확인 기한이 지난 페이지
     run: python3 tools/lint.py --overdue
+  - name: 새 원본이 언급하는 관찰 페이지
+    run: python3 tools/lint.py --newer-sources
+  - name: 어긋남을 근거로 둔 규범
+    run: python3 tools/lint.py --conflicts
 protected_paths:
   - norms/
   - tools/
