@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """위키 구조 검사. 글의 내용이 맞는지는 보지 않고, 기계로 확인되는 규칙만 본다.
 
-사용: python3 tools/lint.py [--root 폴더] [--add-raw | --uncited | --stale-norms | --collect-runs 폴더 | --unused-norms 파일 [--since-days 일] | --co-trigger [--max-bytes 바이트] | --norm-effect 파일 | --overdue | --weak-norms | --conflicts | --candidates | --compression | --similar | --orphans | --cold [일]]
+사용: python3 tools/lint.py [--root 폴더] [--add-raw | --uncited | --stale-norms | --collect-runs 폴더 | --unused-norms 파일 [--since-days 일] | --co-trigger [--max-bytes 바이트] | --norm-effect 파일 | --overdue | --weak-norms | --conflicts | --candidates | --compression | --similar | --orphans | --cold [일] | --newer-sources]
 문제가 있으면 `경로: 사유`를 한 줄씩 적고 1로 끝난다.
 """
 from __future__ import annotations
@@ -708,6 +708,35 @@ def cold(root: Path, today: datetime.date, days: int) -> list[str]:
     return found
 
 
+def newer_sources(root: Path) -> list[str]:
+    """유효한 관찰 페이지보다 나중 날짜의 원본 가운데 그 페이지가 근거로 삼지 않았고 글에 페이지 제목이 나오는 것.
+
+    원본은 등록 뒤 바뀌지 않으므로 같은 주제의 새 원본이 들어온 것이 페이지가 낡았을 수 있다는 신호다.
+    제목은 software-factory가 규범을 고를 때처럼 Go 소문자로 견준다. 새 원본이 내용을 바꾸는지는 사람이 본다.
+    """
+    texts: dict[str, str] = {}  # 이름에 날짜가 있는 원본 -> 조합형 소문자 글
+    for name in raw_files(root):
+        if registrable(nfc(name)):
+            try:
+                texts[nfc(name)] = go_lower(nfc((root / name).read_bytes().decode("utf-8")))
+            except UnicodeDecodeError:
+                continue  # 글로 읽지 못하는 원본은 제목이 나오는지 볼 수 없다
+    found: list[str] = []
+    for path in sorted((root / "wiki").glob("*.md")):
+        try:
+            meta, _ = read_page(path)
+        except FrontmatterError:
+            continue  # 목차이거나, 머리말 문제는 check가 알린다
+        title, updated = nfc(path.stem), meta.get("updated", "")
+        if "superseded_by" in meta or len(title) < MIN_NORM_TITLE or not (DATE.match(updated) and on_calendar(updated)):
+            continue  # 날짜 문제는 check가 알린다. 한 글자 제목은 아무 글에나 나온다
+        rel = nfc(path.relative_to(root).as_posix())
+        for name, text in texts.items():
+            if name[4:14] > updated and name not in meta.get("sources", []) and go_lower(title) in text:
+                found.append(f"{rel}: 페이지보다 나중에 들어온 원본 {name}가 제목 「{title}」을 언급합니다 (updated {updated}). 새 원본이 이 페이지의 내용을 바꾸는지 보고, 반영하면 sources와 updated를 고치세요")
+    return found
+
+
 def positive_days(text: str) -> int:
     days = int(text)
     if days < 1:
@@ -976,6 +1005,7 @@ def main(argv: list[str]) -> int:
     task.add_argument("--similar", action="store_true", help="본문이나 제목이 거의 같은 페이지 쌍이 있으면 적고 1로 끝난다")
     task.add_argument("--orphans", action="store_true", help="목차 말고 들어오는 링크가 없는 관찰 페이지가 있으면 적고 1로 끝난다")
     task.add_argument("--cold", nargs="?", const=180, type=positive_days, metavar="일", help="updated가 이 날수(기본 180) 이상 지났고 목차 말고 가리키는 페이지도 근거로 삼은 규범도 없는 관찰 페이지가 있으면 적고 1로 끝난다")
+    task.add_argument("--newer-sources", action="store_true", help="관찰 페이지보다 나중에 들어와 그 제목을 언급하는 원본이 있으면 적고 1로 끝난다")
     task.add_argument("--weak-norms", action="store_true", help=f"근거 원본이 모두 약한 방식으로 읽은 것({READING}에 적은 초록만, 검색 발췌, 2차)인 규범이 있으면 적고 1로 끝난다")
     task.add_argument("--overdue", action="store_true", help="재확인 기한(review_after)이 지난 페이지가 있으면 적고 1로 끝난다")
     task.add_argument("--norm-effect", metavar="파일", help="실행마다 문맥에 오른 페이지의 TSV(-는 표준 입력)로 규범이 들어간 실행과 빠진 실행의 결과를 나란히 적는다. 읽지 못한 행이 있으면 1")
@@ -1017,6 +1047,11 @@ def main(argv: list[str]) -> int:
         return 1 if found else 0
     if args.cold is not None:
         found = cold(args.root, datetime.date.today(), args.cold)
+        for line in found:
+            print(line)
+        return 1 if found else 0
+    if args.newer_sources:
+        found = newer_sources(args.root)
         for line in found:
             print(line)
         return 1 if found else 0

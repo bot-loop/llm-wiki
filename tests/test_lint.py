@@ -805,6 +805,36 @@ class LintTest(unittest.TestCase):
                 lint.main(["--root", str(self.root), "--cold", bad])
             self.assertEqual(raised.exception.code, 2)
 
+    def test_newer_sources_lists_later_raw_mentioning_the_title(self):
+        page = "---\ntitle: {title}\nsources: [{sources}]\nupdated: {updated}\n---\n본문\n"
+        self.write("raw/2026-12-08-같은날.md", "운영 사례는 같은 날 들어왔다")
+        self.write("raw/2026-12-09-새.md", "앞선 [[운영 사례]]와 Deploy Notes를 다시 봤다")
+        self.write("raw/2026-12-10-인용됨.md", "운영 사례를 고쳤다")
+        self.write("raw/2026-12-10-무관.md", "다른 이야기")
+        lint.add_raw(self.root)
+        # 자모가 풀린 글로 저장된 원본도 조합형으로 견준다.
+        self.write("raw/2026-12-11-풀린.md", unicodedata.normalize("NFD", "운영 사례 이야기"))
+        self.write("wiki/운영 사례.md", page.format(title="운영 사례", sources="raw/2026-12-08-a.md, raw/2026-12-10-인용됨.md", updated="2026-12-10"))
+        self.write("wiki/deploy notes.md", page.format(title="deploy notes", sources="raw/2026-12-08-a.md", updated="2026-12-08"))
+        self.write("wiki/가.md", page.format(title="가", sources="raw/2026-12-08-a.md", updated="2026-12-08"))
+        self.write("wiki/옛.md", page.format(title="옛", sources="raw/2026-12-08-a.md", updated="2026-12-08").replace("---\n본문", "superseded_by: 운영 사례\n---\n본문"))
+        self.write("raw/2026-12-12-옛.md", "옛 이야기, 가 이야기")
+        (self.root / "raw" / "2026-12-13-그림.md").write_bytes(b"\xff\xfe")  # utf-8로 읽지 못하는 원본은 건너뛴다
+        lint.add_raw(self.root)
+        self.write("wiki/index.md", "# 목차\n- [[운영 사례]]\n- [[deploy notes]]\n- [[가]]\n- [[옛]]\n")
+        self.assertEqual(self.problems(), [])
+        # 같은 날 원본, 이미 근거인 원본, 제목이 한 글자인 페이지, 대체된 페이지는 적지 않는다. 대소문자는 Go처럼 견준다.
+        self.assertEqual(lint.newer_sources(self.root), [
+            "wiki/deploy notes.md: 페이지보다 나중에 들어온 원본 raw/2026-12-09-새.md가 제목 「deploy notes」을 언급합니다 (updated 2026-12-08). 새 원본이 이 페이지의 내용을 바꾸는지 보고, 반영하면 sources와 updated를 고치세요",
+            "wiki/운영 사례.md: 페이지보다 나중에 들어온 원본 raw/2026-12-11-풀린.md가 제목 「운영 사례」을 언급합니다 (updated 2026-12-10). 새 원본이 이 페이지의 내용을 바꾸는지 보고, 반영하면 sources와 updated를 고치세요",
+        ])
+        self.assertEqual(lint.main(["--root", str(self.root), "--newer-sources"]), 1)
+        # 날짜 모양이 아닌 updated는 건너뛴다.
+        self.write("wiki/운영 사례.md", page.format(title="운영 사례", sources="raw/2026-12-08-a.md", updated="2026-12-1"))
+        self.write("wiki/deploy notes.md", page.format(title="deploy notes", sources="raw/2026-12-08-a.md, raw/2026-12-09-새.md", updated="2026-12-09"))
+        self.assertEqual(lint.newer_sources(self.root), [])
+        self.assertEqual(lint.main(["--root", str(self.root), "--newer-sources"]), 0)
+
     def test_similar_pages_lists_near_duplicate_pages(self):
         body = "\n".join(f"- {n}번째 실행에서 검증 명령이 {n * 7}초 걸렸고 재작업은 {n % 3}번이었다." for n in range(1, 11))
         self.write("wiki/배포 기록.md", PAGE.format(title="배포 기록", sources="raw/2026-12-08-a.md", body=body))
@@ -923,6 +953,7 @@ class LintTest(unittest.TestCase):
             ["--overdue", "--max-bytes", "100"],
             ["--orphans", "--similar"],
             ["--cold", "--orphans"],
+            ["--newer-sources", "--cold"],
         ):
             with mock.patch("sys.stderr", io.StringIO()) as err, self.assertRaises(SystemExit) as raised:
                 lint.main(["--root", str(self.root), *options])
