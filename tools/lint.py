@@ -14,6 +14,7 @@ import itertools
 import re
 import sys
 import unicodedata
+import urllib.parse
 from pathlib import Path
 
 PAGE_DIRS = ("wiki", "norms")
@@ -184,13 +185,19 @@ def links(body: str) -> list[str]:
 
 
 def raw_mentions(body: str) -> list[str]:
-    """코드 블록 밖에서 본문이 적은 원본 경로. 처음 나온 순서이고 겹친 것은 한 번만 적는다."""
+    """코드 블록 밖에서 본문이 적은 원본 경로. 처음 나온 순서이고 겹친 것은 한 번만 적는다.
+
+    링크에 퍼센트 인코딩으로 적은 이름(GitHub가 한글 이름을 이렇게 적는다)은 풀고 조합형으로 맞춰 sources와 같은 글자로 만든다.
+    """
     found, in_code = [], False
     for line in body.split("\n"):
         if FENCE.match(line.strip()):
             in_code = not in_code
         elif not in_code:
-            found += [name for name in RAW_CITE.findall(line) if name not in found]
+            for name in RAW_CITE.findall(line):
+                name = nfc(urllib.parse.unquote(name))
+                if name not in found:
+                    found.append(name)
     return found
 
 

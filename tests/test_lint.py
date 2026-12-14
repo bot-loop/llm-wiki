@@ -3,6 +3,7 @@ import sys
 import tempfile
 import unicodedata
 import unittest
+import urllib.parse
 from pathlib import Path
 from unittest import mock
 
@@ -237,6 +238,18 @@ class LintTest(unittest.TestCase):
         self.write("wiki/index.md", "# 목차\n- [[가]]\n- [[규칙]]\n")
         self.write("norms/규칙.md", NORM.format(title="규칙", sources="wiki/가.md", body="raw/2026-12-08-a.md에서 나왔다"))
         self.assertProblem("norms/규칙.md: 본문이 적은 원본 raw/2026-12-08-a.md가 sources에 없습니다")
+
+    def test_body_cites_url_encoded_raw(self):
+        # GitHub 링크는 한글 이름을 퍼센트 인코딩으로 적는다. 풀어서 조합형으로 맞춘 뒤 sources와 견준다.
+        self.write("raw/2026-12-08-조사.md", "조사 원본")
+        lint.add_raw(self.root)
+        cited = urllib.parse.quote("raw/2026-12-08-조사.md")
+        decomposed = urllib.parse.quote(unicodedata.normalize("NFD", "raw/2026-12-08-조사.md"))
+        missing = urllib.parse.quote("raw/2026-12-09-없는 원본.md")
+        body = f"- [원본](../{cited})\n- [풀린 이름](../{decomposed})\n- [없는 원본](../{missing})"
+        self.write("wiki/가.md", PAGE.format(title="가", sources="raw/2026-12-08-a.md, raw/2026-12-08-조사.md", body=body))
+        found = [p for p in self.problems() if "본문이 적은 원본" in p]
+        self.assertEqual([p.split(" sources에")[0] for p in found], ["wiki/가.md: 본문이 적은 원본 raw/2026-12-09-없는 원본.md가"])
 
     def test_page_in_subfolder(self):
         for d in ("wiki/sub", "norms/sub", "norms/runs"):
