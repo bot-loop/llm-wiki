@@ -11,6 +11,7 @@ import datetime
 import hashlib
 import re
 import sys
+import unicodedata
 from pathlib import Path
 
 PAGE_DIRS = ("wiki", "norms")
@@ -38,10 +39,16 @@ FENCE = re.compile(r"^(```|~~~)")
 RECORD = re.compile(r"^(?=### )", re.M)
 RUN_RAW = "-실행-"
 WORD = "A-Za-z0-9_"
+DECOMPOSED = "파일 이름의 자모가 풀려 있습니다(NFD). 화면에는 같아 보여도 git과 다른 도구는 다른 이름으로 봅니다. README의 명령으로 조합형(NFC)으로 바꾸세요."
 META_LINE = re.compile(r"^([a-z_]+):(?: (.*))?$")
 # YAML에서 따옴표 없는 값의 첫 글자가 되면 오류가 나거나 다른 뜻이 되는 글자.
 YAML_START = "@%`*&!|>'\"[]{},#"
 YAML_NULL = {"~", "null", "Null", "NULL"}
+
+
+def nfc(text: str) -> str:
+    """한글을 조합형으로 맞춘다. macOS는 파일 이름의 자모를 풀어(NFD) 두기도 해서 같은 글자가 다른 글자열이 된다."""
+    return unicodedata.normalize("NFC", text)
 
 
 class FrontmatterError(ValueError):
@@ -113,7 +120,7 @@ def parse_page(text: str) -> tuple[dict, str]:
 
 def read_page(path: Path) -> tuple[dict, str]:
     # read_text는 CRLF를 LF로 바꿔 읽어서 software-factory가 보는 글자와 달라진다.
-    return parse_page(path.read_bytes().decode("utf-8"))
+    return parse_page(nfc(path.read_bytes().decode("utf-8")))
 
 
 def links(body: str) -> list[str]:
@@ -204,7 +211,7 @@ def on_calendar(text: str) -> bool:
 
 def registrable(name: str) -> bool:
     m = RAW_NAME.match(name)
-    return m is not None and on_calendar(m.group(1))
+    return m is not None and on_calendar(m.group(1)) and name == nfc(name)
 
 
 def unregistered(root: Path) -> tuple[list[str], list[str]]:
@@ -218,6 +225,8 @@ def unregistered(root: Path) -> tuple[list[str], list[str]]:
 
 
 def misnamed(name: str) -> str:
+    if name != nfc(name):
+        return f"{nfc(name)}: {DECOMPOSED} 등록한 원본은 이름을 바꿀 수 없어 등록하지 않습니다"
     m = RAW_NAME.match(name)
     if m:
         return f"{name}: 이름의 날짜({m.group(1)})가 달력에 없어 등록하지 않습니다. 이름을 고치세요"
@@ -242,7 +251,8 @@ def collect_runs(root: Path, runs: Path, today: str) -> list[str]:
     registered = read_manifest(root)
     for src in sorted(runs.glob("*.md")):
         # 같은 기록 파일에서 들여온 원본. 같은 날 다시 들여온 것은 이름 끝에 -2, -3이 붙는다.
-        earlier = re.compile(rf"raw/\d{{4}}-\d{{2}}-\d{{2}}{RUN_RAW}{re.escape(src.stem)}(-\d+)?\.md")
+        stem = nfc(src.stem)
+        earlier = re.compile(rf"raw/\d{{4}}-\d{{2}}-\d{{2}}{RUN_RAW}{re.escape(stem)}(-\d+)?\.md")
         seen = {
             record.strip()
             for name in registered
@@ -252,10 +262,10 @@ def collect_runs(root: Path, runs: Path, today: str) -> list[str]:
         new = [record for record in RECORD.split(src.read_text(encoding="utf-8")) if record.strip() and record.strip() not in seen]
         if not new:
             continue
-        dst = root / "raw" / f"{today}{RUN_RAW}{src.stem}.md"
+        dst = root / "raw" / f"{today}{RUN_RAW}{stem}.md"
         n = 2
         while dst.exists():
-            dst = root / "raw" / f"{today}{RUN_RAW}{src.stem}-{n}.md"
+            dst = root / "raw" / f"{today}{RUN_RAW}{stem}-{n}.md"
             n += 1
         dst.write_text("".join(new), encoding="utf-8")
     return add_raw(root)
@@ -286,6 +296,8 @@ def check(root: Path) -> list[str]:
 
     manifest = read_manifest(root)
     on_disk = set(raw_files(root))
+    # 근거와 링크는 조합형으로 견준다. 자모가 풀린 이름은 그 파일에서 한 번만 알린다.
+    present = {nfc(name) for name in on_disk}
     new, bad = unregistered(root)
     for name in new:
         problems.append(f"{name}: 원본 목록({MANIFEST})에 없습니다. `tools/lint.py --add-raw`로 등록하세요")
@@ -306,9 +318,13 @@ def check(root: Path) -> list[str]:
             if path.parent != folder and not rel.startswith(RUNS):
                 problems.append(f"{rel}: 하위 폴더의 글은 검사도 받지 않고 목차에서도 닿지 않습니다. {kind}/ 바로 아래에 두세요")
         for path in sorted(folder.glob("*.md")):
-            rel = path.relative_to(root).as_posix()
+            rel = nfc(path.relative_to(root).as_posix())
             if rel == INDEX:
                 continue
+            present.add(rel)
+            stem = nfc(path.stem)
+            if stem != path.stem:
+                problems.append(f"{rel}: {DECOMPOSED}")
             try:
                 meta, body = read_page(path)
             except FrontmatterError as e:
@@ -327,8 +343,8 @@ def check(root: Path) -> list[str]:
             if "approved_by" in meta and not meta["approved_by"]:
                 problems.append(f"{rel}: approved_by가 비어 있습니다")
             title = meta.get("title", "")
-            if title != path.stem:
-                problems.append(f"{rel}: title({title!r})이 파일 이름({path.stem!r})과 다릅니다")
+            if title != stem:
+                problems.append(f"{rel}: title({title!r})이 파일 이름({stem!r})과 다릅니다")
             elif title in pages:
                 problems.append(f"{rel}: 제목이 {pages[title]}와 겹칩니다")
             else:
@@ -341,7 +357,7 @@ def check(root: Path) -> list[str]:
             for src in sources:
                 if not src.startswith(SOURCE_PREFIX[kind]):
                     problems.append(f"{rel}: 근거 {src}는 {' 또는 '.join(SOURCE_PREFIX[kind])} 아래여야 합니다")
-                elif not (root / src).is_file():
+                elif src not in present and not (root / src).is_file():
                     problems.append(f"{rel}: 근거 {src}가 없습니다")
             # 링크의 대상 이름은 옛 기록 페이지의 제목일 수 있으므로 빼고 본다.
             text = LINK.sub("", f"{title}\n{body}")
@@ -395,7 +411,7 @@ def check(root: Path) -> list[str]:
     if not index.is_file():
         problems.append(f"{INDEX}: 없습니다")
     else:
-        index_text = index.read_text(encoding="utf-8")
+        index_text = nfc(index.read_text(encoding="utf-8"))
         problems += retired_in(INDEX, index_text, retired)
         listed = links(index_text)
         for name in listed:
