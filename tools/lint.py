@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """위키 구조 검사. 글의 내용이 맞는지는 보지 않고, 기계로 확인되는 규칙만 본다.
 
-사용: python3 tools/lint.py [--root 폴더] [--add-raw | --uncited | --stale-norms | --collect-runs 폴더 | --unused-norms 파일 [--since-days 일] | --co-trigger [--max-bytes 바이트] | --norm-effect 파일]
+사용: python3 tools/lint.py [--root 폴더] [--add-raw | --uncited | --stale-norms | --collect-runs 폴더 | --unused-norms 파일 [--since-days 일] | --co-trigger [--max-bytes 바이트] | --norm-effect 파일 | --overdue]
 문제가 있으면 `경로: 사유`를 한 줄씩 적고 1로 끝난다.
 """
 from __future__ import annotations
@@ -29,9 +29,10 @@ MAX_NORM_BYTES = 4000
 REQUIRED = {"wiki": {"title", "sources", "updated"}, "norms": {"title", "sources", "updated", "approved_by", "approved_on"}}
 # superseded_by: 다른 페이지가 이 페이지를 대신하게 됐을 때 적는다. 값은 대신하는 페이지의 제목이다.
 # old_terms: 옛 기록이라 그대로 두는 퇴역 용어를 적는다. 적은 용어만 이 페이지에서 걸리지 않는다.
-OPTIONAL = {"superseded_by", "old_terms"}
+# review_after: 빨리 낡는 사실(외부 도구 동작, API 한도)을 다시 확인할 날. 지나면 --overdue가 알린다.
+OPTIONAL = {"superseded_by", "old_terms", "review_after"}
 LIST_KEYS = {"sources", "old_terms"}
-DATE_KEYS = {"updated", "approved_on"}
+DATE_KEYS = {"updated", "approved_on", "review_after"}
 SOURCE_PREFIX = {"wiki": ("raw/",), "norms": ("raw/", "wiki/")}
 # software-factory는 규범의 제목이 일감 글에 그대로 나올 때 그 규범을 지시에 넣는다 (internal/localmd/memory.go의 Context).
 # 일감에는 이 절 제목 가운데 하나가 꼭 있고 (internal/pipeline/prompts.go의 SpecProblem), 두 글자 미만인 제목은 건너뛴다.
@@ -347,6 +348,30 @@ def unused_norms(root: Path, used: set[str], today: datetime.date, days: int) ->
     return found
 
 
+def overdue(root: Path, today: datetime.date) -> list[str]:
+    """review_after가 오늘이거나 그 전인 유효한 페이지. 근거가 그대로여도 바깥 사정이 바뀌어 낡는 페이지를 다시 보게 한다.
+
+    구조 검사에 넣지 않는다. 넣으면 날짜가 지나는 것만으로 모든 에이전트의 검증이 실패한다.
+    """
+    found: list[str] = []
+    for d in PAGE_DIRS:
+        for path in sorted((root / d).glob("*.md")):
+            try:
+                meta, _ = read_page(path)
+            except FrontmatterError:
+                continue  # 목차이거나, 머리말 문제는 check가 알린다
+            if "superseded_by" in meta:
+                continue  # 대체된 페이지는 문맥과 목차의 유효한 페이지가 아니다
+            try:
+                due = datetime.date.fromisoformat(meta.get("review_after", ""))
+            except ValueError:
+                continue  # 키가 없거나, 날짜 문제는 check가 알린다
+            if due <= today:
+                rel = nfc(path.relative_to(root).as_posix())
+                found.append(f"{rel}: 재확인 기한({due})이 지났습니다. 원본과 바깥 사정이 바뀌었는지 다시 확인하고 review_after를 새 날짜로 고치세요")
+    return found
+
+
 def co_trigger(root: Path, max_bytes: int) -> list[str]:
     """제목이 다른 규범의 제목 안에 들어 있어 늘 함께 지시에 들어가는 규범과, 그 묶음이 문맥 예산을 넘는 경우.
 
@@ -587,6 +612,7 @@ def main(argv: list[str]) -> int:
     parser.add_argument("--collect-runs", type=Path, metavar="폴더", help="software-factory의 실행 기록 폴더에서 새 기록을 원본으로 들여온다")
     parser.add_argument("--unused-norms", metavar="파일", help="한 줄에 하나씩 적은 쓰인 규범 파일 이름(-는 표준 입력)에 없는 규범이 있으면 적고 1로 끝난다")
     parser.add_argument("--since-days", type=int, default=90, metavar="일", help="--unused-norms에서 승인한 지 이 날수가 안 된 규범은 적지 않는다 (기본 90)")
+    parser.add_argument("--overdue", action="store_true", help="재확인 기한(review_after)이 지난 페이지가 있으면 적고 1로 끝난다")
     parser.add_argument("--norm-effect", metavar="파일", help="실행마다 문맥에 오른 페이지의 TSV(-는 표준 입력)로 규범이 들어간 실행과 빠진 실행의 결과를 나란히 적는다. 읽지 못한 행이 있으면 1")
     parser.add_argument("--co-trigger", action="store_true", help="제목이 겹쳐 함께 지시에 들어가는 규범과 그 합이 --max-bytes를 넘는 묶음이 있으면 적고 1로 끝난다")
     parser.add_argument("--max-bytes", type=int, default=8000, metavar="바이트", help="--co-trigger의 문맥 예산. software-factory의 memory.max_bytes (기본 8000)")
@@ -594,6 +620,11 @@ def main(argv: list[str]) -> int:
     if args.unused_norms is not None:
         text = sys.stdin.read() if args.unused_norms == "-" else Path(args.unused_norms).read_text(encoding="utf-8")
         found = unused_norms(args.root, set(text.splitlines()), datetime.date.today(), args.since_days)
+        for line in found:
+            print(line)
+        return 1 if found else 0
+    if args.overdue:
+        found = overdue(args.root, datetime.date.today())
         for line in found:
             print(line)
         return 1 if found else 0
