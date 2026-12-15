@@ -14,6 +14,8 @@ python3 -m unittest discover -s tests    # 검사기 테스트
 
 검사기가 보는 것: 원본이 등록 뒤 바뀌거나 지워졌는지, 페이지마다 실제로 있는 근거가 적혔는지, frontmatter 모양, 제목과 파일 이름, 끊어진 링크, 대체된 페이지(`superseded_by`)를 유효한 페이지가 가리키는 것, 목차 누락, 페이지 길이, 규범의 승인 표시. 글의 내용이 맞는지는 보지 않는다.
 
+GitHub Actions(`.github/workflows/ci.yml`)가 main에 push할 때와 PR마다 구조 검사와 검사기 테스트를 돌린다.
+
 ## software-factory와 잇기
 
 - 문맥으로 쓰기: software-factory의 `factory.yaml`에 `memory: {dir: <이 저장소>/norms, max_bytes: 8000}`. 일감 글에 규범 페이지의 제목이 나오면 그 페이지가 구현 지시에 자료로 들어간다. 관찰이 아니라 규범만 넣는 이유는, 사람이 고른 짧은 글일 때만 도움이 된다는 조사 결과 때문이다.
