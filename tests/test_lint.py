@@ -214,6 +214,24 @@ class LintTest(unittest.TestCase):
         self.write("norms/규칙.md", NORM.format(title="규칙", sources="wiki/가.md", body="줄\n" * 81))
         self.assertProblem("norms/규칙.md: 본문이 81줄")
 
+    def test_norm_fits_factory_context(self):
+        # software-factory는 규범 파일을 머리말까지 통째로 넣고, 합이 memory.max_bytes를 넘게 하는 규범은 지시에서 뺀다.
+        self.write("wiki/index.md", "# 목차\n- [[가]]\n- [[규칙]]\n")
+        head = len(NORM.format(title="규칙", sources="wiki/가.md", body="").encode("utf-8"))
+        self.write("norms/규칙.md", NORM.format(title="규칙", sources="wiki/가.md", body="a" * (4000 - head)))
+        self.assertEqual(self.problems(), [])
+        self.write("norms/규칙.md", NORM.format(title="규칙", sources="wiki/가.md", body="a" * (4001 - head)))
+        self.assertProblem("norms/규칙.md: 파일이 4001바이트입니다 (상한 4000바이트). software-factory의 문맥 상한(max_bytes)을 넘겨 지시에서 빠질 수 있습니다. 나누거나 줄이세요")
+        # 글자 수가 아니라 바이트로 센다. 한글 1,400자는 4,200바이트다.
+        self.write("norms/규칙.md", NORM.format(title="규칙", sources="wiki/가.md", body="가" * 1400))
+        self.assertProblem("바이트입니다 (상한 4000바이트)")
+        # 대체된 규범은 지시에 들어가지 않고, 관찰 페이지는 크기를 보지 않는다.
+        self.write("norms/규칙.md", NORM.format(title="규칙", sources="wiki/가.md", body="가" * 1400).replace("---\n가", "superseded_by: 새 규칙\n---\n가", 1))
+        self.write("norms/새 규칙.md", NORM.format(title="새 규칙", sources="wiki/가.md", body="[[규칙]]을 대신한다"))
+        self.write("wiki/가.md", PAGE.format(title="가", sources="raw/2026-12-08-a.md", body="가" * 3000))
+        self.write("wiki/index.md", "# 목차\n- [[가]]\n- [[규칙]]\n- [[새 규칙]]\n")
+        self.assertEqual(self.problems(), [])
+
     def test_norm_title_reaches_the_right_tasks(self):
         # software-factory는 규범의 제목이 일감 글에 나올 때만 그 규범을 지시에 넣는다.
         for title, part in (
