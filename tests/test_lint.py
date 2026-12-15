@@ -125,6 +125,21 @@ class LintTest(unittest.TestCase):
         self.write("wiki/옛.md", old.format(by="옛"))
         self.assertProblem("superseded_by('옛')에 해당하는 다른 페이지가 없습니다")
 
+    def test_norm_citing_superseded_page(self):
+        old = "---\ntitle: 옛\nsources: [raw/a.md]\nupdated: 2026-12-08\nsuperseded_by: {by}\n---\n본문\n"
+        self.write("wiki/옛.md", old.format(by="가"))
+        self.write("wiki/index.md", "# 목차\n- [[가]]\n- [[옛]]\n- [[규칙]]\n")
+        self.write("norms/규칙.md", NORM.format(title="규칙", sources="wiki/가.md", body="본문"))
+        self.assertEqual(self.problems(), [])
+        self.write("norms/규칙.md", NORM.format(title="규칙", sources="wiki/가.md, wiki/옛.md", body="본문"))
+        self.assertProblem("norms/규칙.md: 근거 wiki/옛.md는 대체된 페이지입니다. [[가]]을 근거로 삼으세요")
+        # 대체된 규범과, 옛 페이지를 대신하는 규범은 옛 페이지를 근거로 둘 수 있다.
+        self.write("norms/규칙.md", NORM.format(title="규칙", sources="wiki/옛.md", body="본문").replace("---\n본문", "superseded_by: 가\n---\n본문"))
+        self.assertEqual(self.problems(), [])
+        self.write("wiki/옛.md", old.format(by="규칙"))
+        self.write("norms/규칙.md", NORM.format(title="규칙", sources="wiki/옛.md", body="본문"))
+        self.assertEqual(self.problems(), [])
+
     def test_retired_term_in_valid_page(self):
         self.write("retired-terms.txt", "# 설명\n옛이름 -> 새이름\nold/ -> new/\n")
         self.assertEqual(self.problems(), [])
