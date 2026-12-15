@@ -14,6 +14,7 @@ import itertools
 import re
 import sys
 import unicodedata
+import urllib.parse
 from pathlib import Path
 
 PAGE_DIRS = ("wiki", "norms")
@@ -57,9 +58,11 @@ MIN_EFFECT_RUNS = 5
 LINK = re.compile(r"\[\[([^\]|#]+)")
 # 본문이 적은 원본 경로. 이름 규칙(RAW_NAME)의 날짜가 붙은 것만 본다. 인라인 코드 안도 센다.
 RAW_CITE = re.compile(r"(?<![A-Za-z0-9_])raw/\d{4}-\d{2}-\d{2}-[^\s`'\"()\[\],]*?\.md")
+# 원본 경로 앞이 `://`가 든 URL이면 다른 저장소의 원본이라 인용으로 세지 않는다.
+URL_BEFORE = re.compile(r"://\S*$")
 DATE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 RAW_NAME = re.compile(r"^raw/(\d{4}-\d{2}-\d{2})-[^/]+\.md$")
-FENCE = re.compile(r"^(```|~~~)")
+FENCE = re.compile(r"^(`{3,}|~{3,})")
 # software-factory는 실행 기록 하나를 `### 때 결과` 줄로 시작한다 (internal/localmd/memory.go의 Record).
 RECORD = re.compile(r"^(?=### )", re.M)
 RUN_RAW = "-실행-"
@@ -167,25 +170,51 @@ def read_page(path: Path) -> tuple[dict, str]:
     return parse_page(nfc(path.read_bytes().decode("utf-8")))
 
 
-def links(body: str) -> list[str]:
-    """코드 블록 밖의 [[이름]] 링크."""
-    found, in_code = [], False
+def page_files(root: Path, d: str) -> list[Path]:
+    """d/ 바로 아래의 페이지 파일. 목차는 머리말이 있어도 페이지가 아니다(check와 같은 기준)."""
+    return [path for path in sorted((root / d).glob("*.md")) if nfc(path.relative_to(root).as_posix()) != INDEX]
+
+
+def prose_lines(body: str) -> list[str]:
+    """코드 블록 밖의 줄. 펜스 줄은 빼고, 줄 앞뒤 공백은 보지 않는다.
+
+    CommonMark처럼 펜스는 여는 줄과 같은 글자(` 또는 ~)로 여는 길이 이상이고 그 글자뿐인 줄에서만 닫힌다.
+    백틱 펜스의 여는 줄 뒤에 백틱이 더 있으면 펜스가 아니라 인라인 코드다.
+    """
+    found: list[str] = []
+    fence = ""
     for line in body.split("\n"):
-        if FENCE.match(line.strip()):
-            in_code = not in_code
-        elif not in_code:
-            found += [name.strip() for name in LINK.findall(line)]
+        stripped = line.strip()
+        if fence:
+            if len(stripped) >= len(fence) and stripped == fence[0] * len(stripped):
+                fence = ""
+            continue
+        m = FENCE.match(stripped)
+        if m and not (m.group(1)[0] == "`" and "`" in stripped[len(m.group(1)):]):
+            fence = m.group(1)
+        else:
+            found.append(line)
     return found
 
 
+def links(body: str) -> list[str]:
+    """코드 블록 밖의 [[이름]] 링크."""
+    return [name.strip() for line in prose_lines(body) for name in LINK.findall(line)]
+
+
 def raw_mentions(body: str) -> list[str]:
-    """코드 블록 밖에서 본문이 적은 원본 경로. 처음 나온 순서이고 겹친 것은 한 번만 적는다."""
-    found, in_code = [], False
-    for line in body.split("\n"):
-        if FENCE.match(line.strip()):
-            in_code = not in_code
-        elif not in_code:
-            found += [name for name in RAW_CITE.findall(line) if name not in found]
+    """코드 블록 밖에서 본문이 적은 원본 경로. 처음 나온 순서이고 겹친 것은 한 번만 적는다.
+
+    링크에 퍼센트 인코딩으로 적은 이름(GitHub가 한글 이름을 이렇게 적는다)은 풀고 조합형으로 맞춰 sources와 같은 글자로 만든다.
+    """
+    found: list[str] = []
+    for line in prose_lines(body):
+        for m in RAW_CITE.finditer(line):
+            if URL_BEFORE.search(line, 0, m.start()):
+                continue
+            name = nfc(urllib.parse.unquote(m.group()))
+            if name not in found:
+                found.append(name)
     return found
 
 
@@ -330,7 +359,7 @@ def uncited(root: Path) -> list[str]:
     """어느 페이지의 sources에도 없는 원본. 아직 요약되지 않은 것이다."""
     cited: set[str] = set()
     for d in PAGE_DIRS:
-        for path in sorted((root / d).glob("*.md")):
+        for path in page_files(root, d):
             try:
                 meta, _ = read_page(path)
             except FrontmatterError:
@@ -345,11 +374,11 @@ def stale_norms(root: Path) -> list[str]:
     구조 검사에 넣지 않는다. 넣으면 에이전트가 관찰 페이지를 고칠 때마다 자기가 풀 수 없는 문제로 검증이 실패한다.
     """
     changed: dict[str, str] = {}  # 관찰 페이지의 경로 -> updated
-    for path in sorted((root / "wiki").glob("*.md")):
+    for path in page_files(root, "wiki"):
         try:
             meta, _ = read_page(path)
         except FrontmatterError:
-            continue  # 목차이거나, 머리말 문제는 check가 알린다
+            continue  # 머리말 문제는 check가 알린다
         changed[nfc(path.relative_to(root).as_posix())] = meta.get("updated", "")
     found: list[str] = []
     for path in sorted((root / "norms").glob("*.md")):
@@ -399,11 +428,11 @@ def overdue(root: Path, today: datetime.date) -> list[str]:
     """
     found: list[str] = []
     for d in PAGE_DIRS:
-        for path in sorted((root / d).glob("*.md")):
+        for path in page_files(root, d):
             try:
                 meta, _ = read_page(path)
             except FrontmatterError:
-                continue  # 목차이거나, 머리말 문제는 check가 알린다
+                continue  # 머리말 문제는 check가 알린다
             if "superseded_by" in meta:
                 continue  # 대체된 페이지는 문맥과 목차의 유효한 페이지가 아니다
             due = meta.get("review_after", "")
@@ -453,11 +482,11 @@ def weak_norms(root: Path) -> list[str]:
     """
     ways, problems = read_reading(root)
     page_sources: dict[str, list[str]] = {}  # 관찰 페이지의 경로 -> 근거 원본
-    for path in sorted((root / "wiki").glob("*.md")):
+    for path in page_files(root, "wiki"):
         try:
             meta, _ = read_page(path)
         except FrontmatterError:
-            continue  # 목차이거나, 머리말 문제는 check가 알린다
+            continue  # 머리말 문제는 check가 알린다
         if meta.get("sources"):
             page_sources[nfc(path.relative_to(root).as_posix())] = meta["sources"]
     for path in sorted((root / "norms").glob("*.md")):
@@ -482,13 +511,9 @@ def weak_norms(root: Path) -> list[str]:
 def section_items(body: str, heading: str) -> list[str]:
     """`## heading` 절에서 줄 맨 앞이 `- `인 항목의 글. 들여쓴 줄은 앞 항목의 일부라 세지 않고, 코드 블록 안은 보지 않는다."""
     items: list[str] = []
-    inside = in_code = False
-    for line in body.split("\n"):
-        if FENCE.match(line.strip()):
-            in_code = not in_code
-        elif in_code:
-            continue
-        elif line.startswith("## "):
+    inside = False
+    for line in prose_lines(body):
+        if line.startswith("## "):
             inside = line[3:].strip() == heading
         elif inside and line.startswith("- "):
             items.append(line[2:].strip())
@@ -507,11 +532,11 @@ def conflicts(root: Path) -> tuple[list[str], list[str]]:
     """
     pages: list[str] = []
     counts: dict[str, int] = {}  # 관찰 페이지의 경로 -> 어긋나는 것 항목 수
-    for path in sorted((root / "wiki").glob("*.md")):
+    for path in page_files(root, "wiki"):
         try:
             meta, body = read_page(path)
         except FrontmatterError:
-            continue  # 목차이거나, 머리말 문제는 check가 알린다
+            continue  # 머리말 문제는 check가 알린다
         if "superseded_by" in meta:
             continue
         rel = nfc(path.relative_to(root).as_posix())
@@ -552,11 +577,11 @@ def candidates(root: Path) -> tuple[list[str], list[str]]:
     """
     items: list[tuple[str, str, set[str]]] = []  # (페이지 경로, 항목, 2글자 조각)
     sources: dict[str, set[str]] = {}  # 페이지 경로 -> 근거 원본
-    for path in sorted((root / "wiki").glob("*.md")):
+    for path in page_files(root, "wiki"):
         try:
             meta, body = read_page(path)
         except FrontmatterError:
-            continue  # 목차이거나, 머리말 문제는 check가 알린다
+            continue  # 머리말 문제는 check가 알린다
         if "superseded_by" in meta:
             continue
         rel = nfc(path.relative_to(root).as_posix())
@@ -597,11 +622,11 @@ def compression(root: Path) -> tuple[list[str], str]:
     over: list[str] = []
     pages = page_bytes = 0
     used: set[str] = set()
-    for path in sorted((root / "wiki").glob("*.md")):
+    for path in page_files(root, "wiki"):
         try:
             meta, _ = read_page(path)
         except FrontmatterError:
-            continue  # 목차이거나, 머리말 문제는 check가 알린다
+            continue  # 머리말 문제는 check가 알린다
         # 없는 근거는 check가 알린다. 0바이트 원본은 비율의 분모가 되지 못해 없는 근거처럼 뺀다.
         present = [src for src in meta.get("sources", []) if (root / src).is_file() and (root / src).stat().st_size]
         if "superseded_by" in meta or not present:
@@ -622,11 +647,11 @@ def similar_pages(root: Path) -> list[str]:
     """본문이나 제목이 거의 같은 유효한 페이지 쌍. 같은 주제를 날짜만 달리해 다시 쓴 페이지를 사람이 합칠지 보게 한다."""
     pages: list[tuple[str, str, set[str]]] = []  # (경로, 제목, 본문의 3글자 조각)
     for d in PAGE_DIRS:
-        for path in sorted((root / d).glob("*.md")):
+        for path in page_files(root, d):
             try:
                 meta, body = read_page(path)
             except FrontmatterError:
-                continue  # 목차이거나, 머리말 문제는 check가 알린다
+                continue  # 머리말 문제는 check가 알린다
             if "superseded_by" not in meta:
                 pages.append((nfc(path.relative_to(root).as_posix()), nfc(path.stem), grams(body, 3)))
     found: list[str] = []
@@ -647,11 +672,11 @@ def linked_titles(root: Path) -> set[str]:
     """
     found: set[str] = set()
     for d in PAGE_DIRS:
-        for path in sorted((root / d).glob("*.md")):
+        for path in page_files(root, d):
             try:
                 meta, body = read_page(path)
             except FrontmatterError:
-                continue  # 목차이거나, 머리말 문제는 check가 알린다
+                continue  # 머리말 문제는 check가 알린다
             if "superseded_by" not in meta:
                 found.update(name for name in links(body) if name != nfc(path.stem))
     return found
@@ -665,7 +690,7 @@ def orphans(root: Path) -> list[str]:
     """
     linked = linked_titles(root)
     found: list[str] = []
-    for path in sorted((root / "wiki").glob("*.md")):
+    for path in page_files(root, "wiki"):
         try:
             meta, _ = read_page(path)
         except FrontmatterError:
@@ -692,11 +717,11 @@ def cold(root: Path, today: datetime.date, days: int) -> list[str]:
         if "superseded_by" not in meta:
             cited.update(meta.get("sources", []))
     found: list[str] = []
-    for path in sorted((root / "wiki").glob("*.md")):
+    for path in page_files(root, "wiki"):
         try:
             meta, _ = read_page(path)
         except FrontmatterError:
-            continue  # 목차이거나, 머리말 문제는 check가 알린다
+            continue  # 머리말 문제는 check가 알린다
         rel = nfc(path.relative_to(root).as_posix())
         updated = meta.get("updated", "")
         if "superseded_by" in meta or nfc(path.stem) in linked or rel in cited:
@@ -722,11 +747,11 @@ def newer_sources(root: Path) -> list[str]:
             except UnicodeDecodeError:
                 continue  # 글로 읽지 못하는 원본은 제목이 나오는지 볼 수 없다
     found: list[str] = []
-    for path in sorted((root / "wiki").glob("*.md")):
+    for path in page_files(root, "wiki"):
         try:
             meta, _ = read_page(path)
         except FrontmatterError:
-            continue  # 목차이거나, 머리말 문제는 check가 알린다
+            continue  # 머리말 문제는 check가 알린다
         title, updated = nfc(path.stem), meta.get("updated", "")
         if "superseded_by" in meta or len(title) < MIN_NORM_TITLE or not (DATE.match(updated) and on_calendar(updated)):
             continue  # 날짜 문제는 check가 알린다. 한 글자 제목은 아무 글에나 나온다
@@ -745,11 +770,11 @@ def superseded(root: Path) -> tuple[list[str], list[str]]:
     """
     pages: dict[str, tuple[str, dict, str]] = {}  # 제목 -> (경로, 머리말, 본문)
     for d in PAGE_DIRS:
-        for path in sorted((root / d).glob("*.md")):
+        for path in page_files(root, d):
             try:
                 meta, body = read_page(path)
             except FrontmatterError:
-                continue  # 목차이거나, 머리말 문제는 check가 알린다
+                continue  # 머리말 문제는 check가 알린다
             pages.setdefault(nfc(path.stem), (nfc(path.relative_to(root).as_posix()), meta, body))
     history: list[str] = []
     missing: list[str] = []
@@ -947,7 +972,7 @@ def check(root: Path) -> list[str]:
             # 본문이 적은 원본이 sources에 없으면 --uncited, --weak-norms, --compression이 그 근거를 세지 못한다.
             for src in raw_mentions(body):
                 if src not in sources:
-                    problems.append(f"{rel}: 본문이 적은 원본 {src}가 sources에 없습니다. sources에 더하거나 본문에서 빼세요")
+                    problems.append(f"{rel}: 본문이 적은 원본 {src}가 sources에 없습니다. sources에 더하거나 본문에서 빼세요. 이름 규칙 예시라면 펜스 코드 블록(```)에 두세요")
             # 링크의 대상 이름은 옛 기록 페이지의 제목일 수 있으므로 빼고 본다.
             text = LINK.sub("", f"{title}\n{body}")
             declared = meta.get("old_terms", [])

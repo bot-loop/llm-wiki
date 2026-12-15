@@ -3,6 +3,7 @@ import sys
 import tempfile
 import unicodedata
 import unittest
+import urllib.parse
 from pathlib import Path
 from unittest import mock
 
@@ -229,14 +230,60 @@ class LintTest(unittest.TestCase):
         self.write("wiki/가.md", PAGE.format(title="가", sources="raw/2026-12-08-a.md", body=body))
         found = [p for p in self.problems() if "본문이 적은 원본" in p]
         self.assertEqual(found, [
-            "wiki/가.md: 본문이 적은 원본 raw/2026-12-08-b.md가 sources에 없습니다. sources에 더하거나 본문에서 빼세요",
-            "wiki/가.md: 본문이 적은 원본 raw/2026-12-09-없는-원본.md가 sources에 없습니다. sources에 더하거나 본문에서 빼세요",
+            "wiki/가.md: 본문이 적은 원본 raw/2026-12-08-b.md가 sources에 없습니다. sources에 더하거나 본문에서 빼세요. 이름 규칙 예시라면 펜스 코드 블록(```)에 두세요",
+            "wiki/가.md: 본문이 적은 원본 raw/2026-12-09-없는-원본.md가 sources에 없습니다. sources에 더하거나 본문에서 빼세요. 이름 규칙 예시라면 펜스 코드 블록(```)에 두세요",
         ])
         self.write("wiki/가.md", PAGE.format(title="가", sources="raw/2026-12-08-a.md, raw/2026-12-08-b.md", body=body.replace("(raw/2026-12-09-없는-원본.md)", "")))
         self.assertEqual(self.problems(), [])
         self.write("wiki/index.md", "# 목차\n- [[가]]\n- [[규칙]]\n")
         self.write("norms/규칙.md", NORM.format(title="규칙", sources="wiki/가.md", body="raw/2026-12-08-a.md에서 나왔다"))
         self.assertProblem("norms/규칙.md: 본문이 적은 원본 raw/2026-12-08-a.md가 sources에 없습니다")
+
+    def test_body_cites_url_encoded_raw(self):
+        # GitHub 링크는 한글 이름을 퍼센트 인코딩으로 적는다. 풀어서 조합형으로 맞춘 뒤 sources와 견준다.
+        self.write("raw/2026-12-08-조사.md", "조사 원본")
+        lint.add_raw(self.root)
+        cited = urllib.parse.quote("raw/2026-12-08-조사.md")
+        decomposed = urllib.parse.quote(unicodedata.normalize("NFD", "raw/2026-12-08-조사.md"))
+        missing = urllib.parse.quote("raw/2026-12-09-없는 원본.md")
+        body = f"- [원본](../{cited})\n- [풀린 이름](../{decomposed})\n- [없는 원본](../{missing})"
+        self.write("wiki/가.md", PAGE.format(title="가", sources="raw/2026-12-08-a.md, raw/2026-12-08-조사.md", body=body))
+        found = [p for p in self.problems() if "본문이 적은 원본" in p]
+        self.assertEqual([p.split(" sources에")[0] for p in found], ["wiki/가.md: 본문이 적은 원본 raw/2026-12-09-없는 원본.md가"])
+
+    def test_body_cite_needs_a_boundary_before_raw(self):
+        # 다른 낱말에 이어 붙은 raw/는 원본 경로가 아니다.
+        self.assertEqual(lint.raw_mentions("myraw/2026-12-08-b.md, x_raw/2026-12-08-c.md, 2raw/2026-12-08-d.md"), [])
+
+    def test_body_cite_skips_raw_inside_urls(self):
+        # 다른 저장소의 원본 URL은 이 위키의 근거가 될 수 없어 세지 않는다. 상대 경로는 센다.
+        body = (
+            "참고 https://github.com/someone/wiki/blob/main/raw/2026-11-01-notes.md\n"
+            "[링크](https://example.com/raw/2026-11-02-b.md), <http://example.com/x/raw/2026-11-03-c.md>\n"
+            "[여기](../raw/2026-12-09-없는.md)"
+        )
+        self.write("wiki/가.md", PAGE.format(title="가", sources="raw/2026-12-08-a.md", body=body))
+        found = [p for p in self.problems() if "본문이 적은 원본" in p]
+        self.assertEqual([p.split(" sources에")[0] for p in found], ["wiki/가.md: 본문이 적은 원본 raw/2026-12-09-없는.md가"])
+        # 인라인 코드 안의 이름 규칙 예시는 센다(이슈 #85). 문제 줄이 펜스 블록으로 옮기는 길을 알린다.
+        self.write("wiki/가.md", PAGE.format(title="가", sources="raw/2026-12-08-a.md", body="예: `raw/2026-12-08-무엇.md`처럼 짓는다"))
+        self.assertEqual(self.problems(), ["wiki/가.md: 본문이 적은 원본 raw/2026-12-08-무엇.md가 sources에 없습니다. sources에 더하거나 본문에서 빼세요. 이름 규칙 예시라면 펜스 코드 블록(```)에 두세요"])
+
+    def test_fences_close_like_commonmark(self):
+        # 펜스는 여는 줄과 같은 글자로, 여는 길이 이상일 때만 닫힌다. 링크와 원본 경로가 같은 판정을 쓴다.
+        nested = "````md\n```\nraw/2026-12-08-안.md [[안]]\n```\n````\nraw/2026-12-08-밖.md [[밖]]"
+        self.assertEqual(lint.raw_mentions(nested), ["raw/2026-12-08-밖.md"])
+        self.assertEqual(lint.links(nested), ["밖"])
+        tilde = "~~~\n```\n~~~\nraw/2026-12-08-밖.md [[밖]]"
+        self.assertEqual(lint.raw_mentions(tilde), ["raw/2026-12-08-밖.md"])
+        self.assertEqual(lint.links(tilde), ["밖"])
+        longer = "```\n[[안]]\n`````\n[[밖]]"
+        self.assertEqual(lint.links(longer), ["밖"])
+        self.assertEqual(lint.links("~~~~\n~~~\n[[안]]\n~~~~\n[[밖]]"), ["밖"])
+        # 여는 줄 뒤에 백틱이 더 있으면 펜스가 아니라 인라인 코드다.
+        self.assertEqual(lint.links("```a`b\n[[밖]]"), ["밖"])
+        self.write("wiki/가.md", PAGE.format(title="가", sources="raw/2026-12-08-a.md", body=nested.replace("[[밖]]", "")))
+        self.assertEqual([p.split(" sources에")[0] for p in self.problems()], ["wiki/가.md: 본문이 적은 원본 raw/2026-12-08-밖.md가"])
 
     def test_page_in_subfolder(self):
         for d in ("wiki/sub", "norms/sub", "norms/runs"):
@@ -768,6 +815,21 @@ class LintTest(unittest.TestCase):
         self.write("norms/규칙.md", NORM.format(title="규칙", sources="wiki/나.md", body="[[가]]").replace("---\n[[가]]", "superseded_by: 다\n---\n[[가]]"))
         self.assertEqual([line.split(":")[0] for line in lint.orphans(self.root)], ["wiki/가.md"])
 
+    def test_index_with_frontmatter_is_not_a_page(self):
+        # 구조 검사는 목차를 경로로 빼고 머리말을 따지지 않는다. 점검들도 머리말과 상관없이 목차를 페이지로 세지 않는다.
+        index = "---\ntitle: index\nsources: [raw/2026-12-08-a.md]\nupdated: 2026-12-08\n{extra}---\n# 목차\n- [[가]]\n"
+        self.write("wiki/index.md", index.format(extra=""))
+        self.write("raw/2026-12-09-새.md", "index를 다시 봤다")
+        lint.add_raw(self.root)
+        self.assertEqual(self.problems(), [])
+        self.assertEqual([line.split(":")[0] for line in lint.orphans(self.root)], ["wiki/가.md"])
+        self.assertEqual([line.split(":")[0] for line in lint.cold(self.root, lint.datetime.date(2026, 12, 18), 10)], ["wiki/가.md"])
+        self.assertEqual(lint.newer_sources(self.root), [])
+        self.assertTrue(lint.compression(self.root)[1].startswith("wiki/: 관찰 페이지 1개"))
+        self.write("wiki/index.md", index.format(extra="superseded_by: 가\n"))
+        self.assertEqual(self.problems(), [])
+        self.assertEqual(lint.superseded(self.root), ([], []))
+
     def test_cold_lists_old_unused_pages(self):
         page = "---\ntitle: {title}\nsources: [raw/2026-12-08-a.md]\nupdated: {updated}\n---\n{body}\n"
         self.write("wiki/가.md", page.format(title="가", updated="2026-12-08", body="본문"))
@@ -794,12 +856,19 @@ class LintTest(unittest.TestCase):
         for name in ("나", "다", "라", "마", "옛"):
             (self.root / "wiki" / f"{name}.md").unlink()
         (self.root / "norms" / "규칙.md").unlink()
-        today = lint.datetime.date.today()
-        for days, code in ((180, 1), (179, 0)):
-            updated = (today - lint.datetime.timedelta(days=days)).isoformat()
-            self.write("wiki/가.md", page.format(title="가", updated=updated, body="본문"))
-            self.assertEqual(lint.main(["--root", str(self.root), "--cold"]), code, days)
-        self.assertEqual(lint.main(["--root", str(self.root), "--cold", "179"]), 1)
+        # main이 부르는 오늘도 같은 날로 고정한다. 테스트와 main이 따로 오늘을 구하면 그 사이 자정이 지날 때 하루 어긋난다.
+        class Today(lint.datetime.date):
+            @classmethod
+            def today(cls):
+                return cls(2026, 12, 18)
+
+        today = Today.today()
+        with mock.patch.object(lint.datetime, "date", Today):
+            for days, code in ((180, 1), (179, 0)):
+                updated = (today - lint.datetime.timedelta(days=days)).isoformat()
+                self.write("wiki/가.md", page.format(title="가", updated=updated, body="본문"))
+                self.assertEqual(lint.main(["--root", str(self.root), "--cold"]), code, days)
+            self.assertEqual(lint.main(["--root", str(self.root), "--cold", "179"]), 1)
         for bad in ("0", "-1"):
             with mock.patch("sys.stderr", io.StringIO()), self.assertRaises(SystemExit) as raised:
                 lint.main(["--root", str(self.root), "--cold", bad])
@@ -807,33 +876,75 @@ class LintTest(unittest.TestCase):
 
     def test_newer_sources_lists_later_raw_mentioning_the_title(self):
         page = "---\ntitle: {title}\nsources: [{sources}]\nupdated: {updated}\n---\n본문\n"
-        self.write("raw/2026-12-08-같은날.md", "운영 사례는 같은 날 들어왔다")
-        self.write("raw/2026-12-09-새.md", "앞선 [[운영 사례]]와 Deploy Notes를 다시 봤다")
+        self.write("raw/2026-12-08-같은날.md", "DEPLOY NOTES와 운영 사례는 같은 날 들어왔다")
+        self.write("raw/2026-12-09-새.md", "앞선 [[운영 사례]]와 DEPLOY NOTES를 다시 봤다")
         self.write("raw/2026-12-10-인용됨.md", "운영 사례를 고쳤다")
         self.write("raw/2026-12-10-무관.md", "다른 이야기")
         lint.add_raw(self.root)
         # 자모가 풀린 글로 저장된 원본도 조합형으로 견준다.
         self.write("raw/2026-12-11-풀린.md", unicodedata.normalize("NFD", "운영 사례 이야기"))
         self.write("wiki/운영 사례.md", page.format(title="운영 사례", sources="raw/2026-12-08-a.md, raw/2026-12-10-인용됨.md", updated="2026-12-10"))
-        self.write("wiki/deploy notes.md", page.format(title="deploy notes", sources="raw/2026-12-08-a.md", updated="2026-12-08"))
+        self.write("wiki/Deploy Notes.md", page.format(title="Deploy Notes", sources="raw/2026-12-08-a.md", updated="2026-12-08"))
         self.write("wiki/가.md", page.format(title="가", sources="raw/2026-12-08-a.md", updated="2026-12-08"))
-        self.write("wiki/옛.md", page.format(title="옛", sources="raw/2026-12-08-a.md", updated="2026-12-08").replace("---\n본문", "superseded_by: 운영 사례\n---\n본문"))
-        self.write("raw/2026-12-12-옛.md", "옛 이야기, 가 이야기")
+        self.write("wiki/옛 사례.md", page.format(title="옛 사례", sources="raw/2026-12-08-a.md", updated="2026-12-08").replace("---\n본문", "superseded_by: 운영 사례\n---\n본문"))
+        self.write("raw/2026-12-12-옛.md", "옛 사례 이야기, 가 이야기")
         (self.root / "raw" / "2026-12-13-그림.md").write_bytes(b"\xff\xfe")  # utf-8로 읽지 못하는 원본은 건너뛴다
         lint.add_raw(self.root)
-        self.write("wiki/index.md", "# 목차\n- [[운영 사례]]\n- [[deploy notes]]\n- [[가]]\n- [[옛]]\n")
+        self.write("wiki/index.md", "# 목차\n- [[운영 사례]]\n- [[Deploy Notes]]\n- [[가]]\n- [[옛 사례]]\n")
         self.assertEqual(self.problems(), [])
         # 같은 날 원본, 이미 근거인 원본, 제목이 한 글자인 페이지, 대체된 페이지는 적지 않는다. 대소문자는 Go처럼 견준다.
         self.assertEqual(lint.newer_sources(self.root), [
-            "wiki/deploy notes.md: 페이지보다 나중에 들어온 원본 raw/2026-12-09-새.md가 제목 「deploy notes」을 언급합니다 (updated 2026-12-08). 새 원본이 이 페이지의 내용을 바꾸는지 보고, 반영하면 sources와 updated를 고치세요",
+            "wiki/Deploy Notes.md: 페이지보다 나중에 들어온 원본 raw/2026-12-09-새.md가 제목 「Deploy Notes」을 언급합니다 (updated 2026-12-08). 새 원본이 이 페이지의 내용을 바꾸는지 보고, 반영하면 sources와 updated를 고치세요",
             "wiki/운영 사례.md: 페이지보다 나중에 들어온 원본 raw/2026-12-11-풀린.md가 제목 「운영 사례」을 언급합니다 (updated 2026-12-10). 새 원본이 이 페이지의 내용을 바꾸는지 보고, 반영하면 sources와 updated를 고치세요",
         ])
         self.assertEqual(lint.main(["--root", str(self.root), "--newer-sources"]), 1)
+        # 이미 근거인 원본은 페이지보다 나중이어도 적지 않는다. 구조 검사는 updated가 근거 날짜보다 이르다고 따로 알린다.
+        self.write("wiki/운영 사례.md", page.format(title="운영 사례", sources="raw/2026-12-08-a.md, raw/2026-12-10-인용됨.md", updated="2026-12-09"))
+        self.assertEqual([line.split(" (updated")[0] for line in lint.newer_sources(self.root) if line.startswith("wiki/운영 사례.md")], [
+            "wiki/운영 사례.md: 페이지보다 나중에 들어온 원본 raw/2026-12-11-풀린.md가 제목 「운영 사례」을 언급합니다",
+        ])
         # 날짜 모양이 아닌 updated는 건너뛴다.
         self.write("wiki/운영 사례.md", page.format(title="운영 사례", sources="raw/2026-12-08-a.md", updated="2026-12-1"))
-        self.write("wiki/deploy notes.md", page.format(title="deploy notes", sources="raw/2026-12-08-a.md, raw/2026-12-09-새.md", updated="2026-12-09"))
+        self.write("wiki/Deploy Notes.md", page.format(title="Deploy Notes", sources="raw/2026-12-08-a.md, raw/2026-12-09-새.md", updated="2026-12-09"))
         self.assertEqual(lint.newer_sources(self.root), [])
         self.assertEqual(lint.main(["--root", str(self.root), "--newer-sources"]), 0)
+
+    def test_cold_and_newer_sources_skip_dates_off_the_calendar(self):
+        # 달력에 없는 updated는 구조 검사가 알리고 점검들은 건너뛴다. fromisoformat으로 읽다 죽지 않는다.
+        page = "---\ntitle: {title}\nsources: [raw/2026-12-08-a.md]\nupdated: {updated}\n---\n본문\n"
+        self.write("wiki/운영 사례.md", page.format(title="운영 사례", updated="2026-02-30"))
+        self.write("raw/2026-12-09-새.md", "운영 사례를 다시 봤다")
+        lint.add_raw(self.root)
+        self.assertEqual([line.split(":")[0] for line in lint.cold(self.root, lint.datetime.date(2026, 12, 18), 1)], ["wiki/가.md"])
+        self.assertEqual(lint.newer_sources(self.root), [])
+
+    def test_newer_sources_reads_only_raw_named_with_a_date(self):
+        # 이름이 규칙과 다른 원본은 날짜를 읽을 수 없어 견주지 않는다. 구조 검사가 이름을 따로 알린다.
+        self.write("wiki/운영 사례.md", PAGE.format(title="운영 사례", sources="raw/2026-12-08-a.md", body="본문"))
+        self.write("raw/메모.md", "운영 사례 메모")
+        self.write("raw/2026-13-01-없는-날.md", "운영 사례 메모")
+        self.assertEqual(lint.newer_sources(self.root), [])
+
+    def test_cold_accepts_one_day(self):
+        self.assertEqual(lint.main(["--root", str(self.root), "--cold", "1"]), 1)
+
+    def test_superseded_edge_cases(self):
+        old = "---\ntitle: {title}\nsources: [raw/2026-12-08-a.md]\nupdated: 2026-12-08\nsuperseded_by: {by}\n---\n본문\n"
+        # 자기 자신을 대신하는 페이지는 구조 검사가 알리고 여기서는 건너뛴다.
+        self.write("wiki/스스로.md", old.format(title="스스로", by="스스로"))
+        self.assertEqual(lint.superseded(self.root), ([], []))
+        (self.root / "wiki" / "스스로.md").unlink()
+        # 되짚는 링크가 빠진 줄은 대신하는 페이지의 경로순이다. 이력은 옛 페이지의 경로순이다.
+        self.write("wiki/나중.md", PAGE.format(title="나중", sources="raw/2026-12-08-a.md", body="본문"))
+        self.write("wiki/a옛.md", old.format(title="a옛", by="나중"))
+        self.write("wiki/b옛.md", old.format(title="b옛", by="가"))
+        history, missing = lint.superseded(self.root)
+        self.assertEqual([line.split(":")[0] for line in history], ["wiki/a옛.md", "wiki/b옛.md"])
+        self.assertEqual([line.split(":")[0] for line in missing], ["wiki/가.md", "wiki/나중.md"])
+        # 제목이 겹치면 구조 검사처럼 wiki/의 페이지를 먼저 잡는다.
+        self.write("norms/b옛.md", NORM.format(title="b옛", sources="wiki/가.md", body="본문"))
+        self.assertProblem("norms/b옛.md: 제목이 wiki/b옛.md와 겹칩니다")
+        self.assertEqual([line.split(":")[0] for line in lint.superseded(self.root)[0]], ["wiki/a옛.md", "wiki/b옛.md"])
 
     def test_superseded_lists_history_and_missing_back_links(self):
         self.assertEqual(lint.superseded(self.root), ([], []))
