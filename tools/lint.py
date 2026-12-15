@@ -38,38 +38,82 @@ FENCE = re.compile(r"^(```|~~~)")
 RECORD = re.compile(r"^(?=### )", re.M)
 RUN_RAW = "-실행-"
 WORD = "A-Za-z0-9_"
+META_LINE = re.compile(r"^([a-z_]+):(?: (.*))?$")
+# YAML에서 따옴표 없는 값의 첫 글자가 되면 오류가 나거나 다른 뜻이 되는 글자.
+YAML_START = "@%`*&!|>'\"[]{},#"
+YAML_NULL = {"~", "null", "Null", "NULL"}
 
 
 class FrontmatterError(ValueError):
     pass
 
 
+def yaml_differs(value: str, in_list: bool) -> str | None:
+    """따옴표 없이 적은 값을 YAML이 다른 뜻으로 읽는 까닭. 같은 글로 읽으면 None이다."""
+    if value and value[0] in YAML_START:
+        return f"첫 글자가 YAML 기호({value[0]})입니다"
+    if value in ("-", "?") or value[:2] in ("- ", "? "):
+        return "`- `나 `? `로 시작하면 YAML이 목록이나 키로 읽습니다"
+    if ": " in value or value.endswith(":"):
+        return "콜론 뒤에 공백이 오거나 콜론으로 끝나면 YAML이 키로 읽습니다"
+    if " #" in value:
+        return "공백 뒤의 #부터는 YAML이 주석으로 읽습니다"
+    if value in YAML_NULL:
+        return "YAML이 빈 값으로 읽습니다"
+    if in_list and (value.startswith(":") or any(c in value for c in "[]{}?")):
+        return "목록 항목 안의 괄호와 ?, 항목 앞의 콜론은 YAML이 목록의 구조로 읽습니다"
+    return None
+
+
 def parse_page(text: str) -> tuple[dict, str]:
-    """맨 위 `---` 사이의 `키: 값`을 읽는다. 값은 한 줄 글이거나 `[a, b]` 목록이다."""
+    """맨 위 `---` 사이의 `키: 값`을 읽는다. 값은 한 줄 글이거나 `[a, b]` 목록이다.
+
+    software-factory는 같은 머리말을 YAML로 읽고, 읽지 못하면 대체된 페이지를 문맥에서 빼지 못한다
+    (internal/localmd/memory.go의 superseded). 그래서 YAML로 읽어도 같은 키와 같은 글이 나오는 모양만 받는다.
+    """
     lines = text.split("\n")
-    if not lines or lines[0].strip() != "---":
-        raise FrontmatterError("맨 위에 frontmatter(---)가 없습니다")
+    if lines[0] == "---\r":
+        raise FrontmatterError("줄바꿈이 CRLF입니다. LF로 바꾸세요")
+    if lines[0] != "---":
+        raise FrontmatterError("맨 위에 frontmatter(---)가 없습니다. 첫 줄은 `---`뿐이어야 합니다")
     try:
-        end = next(i for i in range(1, len(lines)) if lines[i].strip() == "---")
+        # 닫는 줄 뒤에 줄바꿈이 있어야 software-factory가 머리말의 끝을 찾는다.
+        end = next(i for i in range(1, len(lines) - 1) if lines[i] == "---")
     except StopIteration:
-        raise FrontmatterError("frontmatter를 닫는 ---가 없습니다") from None
+        raise FrontmatterError("frontmatter를 닫는 ---가 없습니다. `---`뿐인 줄로 닫고 줄을 바꾸세요") from None
     meta: dict = {}
     for line in lines[1:end]:
-        if not line.strip():
+        if not line:
             continue
-        key, sep, value = line.partition(":")
-        key, value = key.strip(), value.strip()
-        if not sep or not key:
-            raise FrontmatterError(f"frontmatter 줄을 읽지 못했습니다: {line!r}")
+        if not line.isprintable():
+            raise FrontmatterError(f"frontmatter 줄에 탭이나 보이지 않는 글자가 있습니다: {line!r}")
+        m = META_LINE.match(line)
+        if not m:
+            raise FrontmatterError(f"frontmatter 줄을 읽지 못했습니다. 줄 앞 공백 없이 `키: 값`으로 적으세요: {line!r}")
+        key, value = m.group(1), (m.group(2) or "").strip()
         if key in meta:
             raise FrontmatterError(f"frontmatter에 {key}가 두 번 나옵니다")
-        if key in LIST_KEYS:
+        is_list = key in LIST_KEYS
+        if is_list:
             if not (value.startswith("[") and value.endswith("]")):
                 raise FrontmatterError(f"{key}는 [a, b] 모양의 목록이어야 합니다")
-            meta[key] = [item.strip() for item in value[1:-1].split(",") if item.strip()]
+            inner = value[1:-1].strip()
+            items = meta[key] = [item.strip() for item in inner.split(",")] if inner else []
+            if "" in items:
+                raise FrontmatterError(f"{key}의 목록에 빈 항목이 있습니다. 쉼표를 지우세요")
         else:
+            items = [value]
             meta[key] = value
+        for item in items:
+            reason = yaml_differs(item, is_list)
+            if reason:
+                raise FrontmatterError(f"frontmatter의 {key}에 적은 {item!r}: {reason}. 따옴표는 쓰지 않으니 글자를 바꾸세요")
     return meta, "\n".join(lines[end + 1:])
+
+
+def read_page(path: Path) -> tuple[dict, str]:
+    # read_text는 CRLF를 LF로 바꿔 읽어서 software-factory가 보는 글자와 달라진다.
+    return parse_page(path.read_bytes().decode("utf-8"))
 
 
 def links(body: str) -> list[str]:
@@ -223,7 +267,7 @@ def uncited(root: Path) -> list[str]:
     for d in PAGE_DIRS:
         for path in sorted((root / d).glob("*.md")):
             try:
-                meta, _ = parse_page(path.read_text(encoding="utf-8"))
+                meta, _ = read_page(path)
             except FrontmatterError:
                 continue  # 머리말 문제는 check가 알린다
             cited.update(meta.get("sources", []))
@@ -266,7 +310,7 @@ def check(root: Path) -> list[str]:
             if rel == INDEX:
                 continue
             try:
-                meta, body = parse_page(path.read_text(encoding="utf-8"))
+                meta, body = read_page(path)
             except FrontmatterError as e:
                 problems.append(f"{rel}: {e}")
                 continue
