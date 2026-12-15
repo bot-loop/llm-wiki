@@ -1115,7 +1115,10 @@ FAKE = {
     "AWS 액세스 키": "AK" + "IA" + "Q3EGRIM7WZ5TXN4P",
     "개인 키": "-----BEGIN " + "OPENSSH PRIVATE" + " KEY-----",
     "비밀번호 대입": "pass" + "word=" + "hunter2hunter2",
+    "주소 안 자격 증명": "postgres://app:" + "hunter2hunter2" + "@db.prod.example.net:5432/app",
 }
+
+PW = "hunter2" + "hunter2"
 
 
 class SecretTest(unittest.TestCase):
@@ -1143,6 +1146,88 @@ class SecretTest(unittest.TestCase):
             "-----BEGIN … PRIVATE KEY-----\n"
             "`password=` 같은 것, password=$GH_TOKEN, password=***, password=<값>, pwd: 짧음\n"
             "task-management-for-everyone-in-the-team, risk-assessment-and-review-items\n"
+        )
+        self.assertEqual(lint.secret_hits(text), [])
+
+    def test_secret_hits_catches_prefixed_and_quoted_keys(self):
+        # 실행 기록과 설정 조각에 흔한 꼴. 키 앞에 이름이 붙거나 키가 따옴표 안에 있다.
+        cases = {
+            "DB_" + "PASSWORD=" + PW: "비밀번호 대입",
+            "POSTGRES_" + "PASSWORD: " + PW: "비밀번호 대입",
+            "admin" + "Password=" + PW: "비밀번호 대입",
+            "db_pass" + "word=" + PW: "비밀번호 대입",
+            '{"pass' + 'word": "' + PW + '"}': "비밀번호 대입",
+            "{'pass" + "word': '" + PW + "'}": "비밀번호 대입",
+            "pass" + "word=`" + PW + "`": "비밀번호 대입",
+            "-----BEGIN PGP " + "PRIVATE KEY BLOCK-----": "개인 키",
+            "postgres://app:" + PW + "@db.prod.internal:5432/app": "주소 안 자격 증명",
+        }
+        for text, kind in cases.items():
+            self.assertEqual(lint.secret_hits(text), [(1, kind)], text)
+
+    def test_secret_hits_catches_variants(self):
+        cases = {
+            "gh" + "o_" + "a1B2" * 9: "GitHub 토큰",
+            "gh" + "u_" + "a1B2" * 9: "GitHub 토큰",
+            "gh" + "s_" + "a1B2" * 9: "GitHub 토큰",
+            "gh" + "r_" + "a1B2" * 9: "GitHub 토큰",
+            "xo" + "xp-" + "1234567890": "Slack 토큰",
+            "xo" + "xa-" + "1234567890": "Slack 토큰",
+            "AS" + "IA" + "Q3EGRIM7WZ5TXN4P": "AWS 액세스 키",
+            "-----BEGIN " + "PRIVATE KEY-----": "개인 키",
+            "-----BEGIN " + "RSA PRIVATE KEY-----": "개인 키",
+            "pass" + "wd=" + PW: "비밀번호 대입",
+            "pw" + "d: " + PW: "비밀번호 대입",
+            "PASS" + "WORD=" + PW: "비밀번호 대입",
+            "pass" + 'word: "' + PW + '"': "비밀번호 대입",
+            "pass" + "word='" + PW + "'": "비밀번호 대입",
+            "pass" + "word = " + PW: "비밀번호 대입",
+            "https://deploy:" + PW + "@git.corp.internal/repo.git": "주소 안 자격 증명",
+            "redis://:" + PW + "@cache.internal:6379/0": "주소 안 자격 증명",
+        }
+        for text, kind in cases.items():
+            self.assertEqual(lint.secret_hits(text), [(1, kind)], text)
+
+    def test_secret_hits_length_floor(self):
+        # 하한은 낱말로 적은 접두사와 짧은 예시를 넘기는 장치다. 하한 바로 아래는 걸리지 않고 하한에서 걸린다.
+        floors = {
+            "GitHub 토큰": ("gh" + "p_", "a", 36),
+            "GitHub 세분화 토큰": ("github" + "_pat_", "a", 22),
+            "sk- 키": ("s" + "k-", "a", 20),
+            "Slack 토큰": ("xo" + "xb-", "1", 10),
+            "AWS 액세스 키": ("AK" + "IA", "Q", 16),
+            "비밀번호 대입": ("pass" + "word=", "h", 8),
+        }
+        for kind, (prefix, ch, floor) in floors.items():
+            self.assertEqual(lint.secret_hits(prefix + ch * (floor - 1)), [], kind)
+            self.assertEqual(lint.secret_hits(prefix + ch * floor), [(1, kind)], kind)
+        url = "https://deploy:{}@git.corp.internal/"
+        self.assertEqual(lint.secret_hits(url.format("h" * 7)), [])
+        self.assertEqual(lint.secret_hits(url.format("h" * 8)), [(1, "주소 안 자격 증명")])
+        # AWS 액세스 키는 정확히 16자다. 더 길면 다른 글자열이다.
+        self.assertEqual(lint.secret_hits("AK" + "IA" + "Q" * 17), [])
+
+    def test_secret_hits_needs_word_boundary(self):
+        # 낱말에 붙은 접두사는 토큰이 아니다.
+        glued = [
+            "x" + "gh" + "p_" + "a1B2" * 9,
+            "x" + "github" + "_pat_" + "a" * 22,
+            "task-" + "s" + "k-" + "a" * 20,
+            "x" + "xo" + "xb-" + "1234567890",
+            "X" + "AK" + "IA" + "Q3EGRIM7WZ5TXN4P",
+        ]
+        for text in glued:
+            self.assertEqual(lint.secret_hits(text), [], text)
+
+    def test_secret_hits_ignores_url_placeholders(self):
+        # 비밀번호 자리가 비었거나 짧거나 자리표시이거나 호스트가 문서용 예시면 걸리지 않는다.
+        text = (
+            "postgres://user:@db.internal/app\n"
+            "https://user:pass@db.internal/\n"
+            "https://user:${DB_PW}@db.internal/ https://x:<토큰>@github.com/ https://x:***@h/\n"
+            "https://user:" + PW + "@example.com/ https://user:" + PW + "@db.example/ https://u:" + PW + "@EXAMPLE.org\n"
+            "postgres://postgres:" + PW + "@localhost:5432/ redis://u:" + PW + "@127.0.0.1:6379\n"
+            "PASSWORD_FILE=/run/secrets/db https://github.com/dj258255/llm-wiki git@github.com:a/b.git\n"
         )
         self.assertEqual(lint.secret_hits(text), [])
 

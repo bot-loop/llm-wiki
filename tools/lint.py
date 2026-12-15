@@ -90,9 +90,15 @@ SECRET_PATTERNS = (
     ("sk- 키", re.compile(r"(?<![A-Za-z0-9_-])sk-[A-Za-z0-9_-]{20,}")),
     ("Slack 토큰", re.compile(r"(?<![A-Za-z0-9_])xox[abposr]-[A-Za-z0-9-]{10,}")),
     ("AWS 액세스 키", re.compile(r"(?<![A-Z0-9])(?:AKIA|ASIA)[0-9A-Z]{16}(?![A-Z0-9])")),
-    ("개인 키", re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----")),
+    ("개인 키", re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY(?: BLOCK)?-----")),
     # 값이 영숫자로 시작해야 걸린다. $VAR, ***, <값> 꼴은 비밀값을 적은 것이 아니다.
-    ("비밀번호 대입", re.compile(r"(?i)(?<![A-Za-z0-9_])(?:password|passwd|pwd)\s*[=:]\s*['\"]?[A-Za-z0-9][^\s'\"`]{7,}")),
+    # 키 앞에 이름이 붙은 DB_PASSWORD, adminPassword와 따옴표 안의 키 "password": 도 걸린다.
+    ("비밀번호 대입", re.compile(r"(?i)(?:password|passwd|pwd)['\"]?\s*[=:]\s*['\"`]?[A-Za-z0-9][^\s'\"`]{7,}")),
+    # 비밀번호 자리는 비밀번호 대입과 같은 값 규칙이다. 문서용 예시 도메인과 로컬 주소는 넘긴다.
+    ("주소 안 자격 증명", re.compile(
+        r"(?i)[a-z][a-z0-9+.-]*://[^\s/:@]*:[A-Za-z0-9][^\s/@'\"`]{7,}"
+        r"@(?!(?:example\.(?:com|net|org)|(?:[a-z0-9-]+\.)+example|localhost|127\.0\.0\.1)(?![a-z0-9.-]))"
+    )),
 )
 
 
