@@ -1,0 +1,9 @@
+# 이름이 바뀌어 더는 쓰지 않는 용어. 사람만 고친다.
+# 한 줄에 `옛 용어 -> 지금 용어`. 대소문자까지 같은 글자만 찾는다.
+# 유효한 페이지가 옛 용어를 쓰면 `python3 tools/lint.py`가 알린다.
+# 옛 기록이라 그대로 두는 페이지는 frontmatter의 old_terms에 그 용어를 적는다(AGENTS.md).
+# 경위: wiki/레포 이름.md
+devloop -> software-factory
+devwiki -> llm-wiki
+DEVLOOP_BLOCKED -> FACTORY_BLOCKED
+loop/ -> factory/

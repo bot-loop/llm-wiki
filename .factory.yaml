@@ -9,3 +9,4 @@ protected_paths:
   - tools/
   - tests/
   - raw/MANIFEST
+  - retired-terms.txt

@@ -114,6 +114,39 @@ class LintTest(unittest.TestCase):
         self.write("wiki/옛.md", old.format(by="옛"))
         self.assertProblem("superseded_by('옛')에 해당하는 다른 페이지가 없습니다")
 
+    def test_retired_term_in_valid_page(self):
+        self.write("retired-terms.txt", "# 설명\n옛이름 -> 새이름\nold/ -> new/\n")
+        self.assertEqual(self.problems(), [])
+        self.write("wiki/가.md", PAGE.format(title="가", sources="raw/a.md", body="옛이름의 브랜치는 `old/T-1`이다"))
+        self.assertProblem("wiki/가.md: 퇴역한 용어 '옛이름'을 씁니다. 지금 용어는 '새이름'입니다")
+        self.assertProblem("wiki/가.md: 퇴역한 용어 'old/'을 씁니다. 지금 용어는 'new/'입니다")
+        # 영문자·숫자에 이어 붙은 것은 다른 낱말이다.
+        self.write("wiki/가.md", PAGE.format(title="가", sources="raw/a.md", body="`threshold/T-1`과 옛이름2"))
+        self.assertFalse(any("'old/'" in p for p in self.problems()))
+        self.assertProblem("퇴역한 용어 '옛이름'을 씁니다")
+
+    def test_old_terms_keeps_a_record_page(self):
+        self.write("retired-terms.txt", "옛이름 -> 새이름\nold/ -> new/\n")
+        record = "---\ntitle: 옛이름 기록\nsources: [raw/a.md]\nupdated: 2026-12-08\nold_terms: [{terms}]\n---\n{body}\n"
+        self.write("wiki/옛이름 기록.md", record.format(terms="옛이름", body="옛이름을 돌렸다"))
+        # 유효한 페이지와 목차가 옛 기록 페이지를 제목으로 가리키는 것은 용어를 쓰는 것이 아니다.
+        self.write("wiki/가.md", PAGE.format(title="가", sources="raw/a.md", body="그 전의 일은 [[옛이름 기록]]"))
+        self.write("wiki/index.md", "# 목차\n- [[가]]\n- [[옛이름 기록]] — 이름이 바뀌기 전의 기록\n")
+        self.assertEqual(self.problems(), [])
+        # 적은 용어만 걸리지 않는다.
+        self.write("wiki/옛이름 기록.md", record.format(terms="옛이름", body="옛이름을 `old/T-1`에서 돌렸다"))
+        self.assertProblem("wiki/옛이름 기록.md: 퇴역한 용어 'old/'을 씁니다")
+        self.write("wiki/옛이름 기록.md", record.format(terms="옛이름, old/", body="옛이름을 돌렸다"))
+        self.assertProblem("old_terms의 'old/'을 이 페이지가 쓰지 않습니다")
+        self.write("wiki/옛이름 기록.md", record.format(terms="옛이름, 없는말", body="옛이름을 돌렸다"))
+        self.assertProblem("old_terms의 '없는말'은 퇴역 용어 목록(retired-terms.txt)에 없습니다")
+
+    def test_retired_term_in_index_and_unreadable_list(self):
+        self.write("retired-terms.txt", "옛이름 -> 새이름\n화살표 없는 줄\n")
+        self.write("wiki/index.md", "# 목차\n- [[가]] — 옛이름을 다룬다\n")
+        self.assertProblem("wiki/index.md: 퇴역한 용어 '옛이름'을 씁니다")
+        self.assertProblem("retired-terms.txt: 2번째 줄이 `옛 용어 -> 지금 용어` 모양이 아닙니다")
+
     def test_duplicate_title_across_folders(self):
         self.write("norms/가.md", NORM.format(title="가", sources="raw/a.md", body="본문"))
         self.assertProblem("제목이 wiki/가.md와 겹칩니다")

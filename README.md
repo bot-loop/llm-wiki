@@ -12,7 +12,9 @@ python3 tools/lint.py --add-raw          # 새 원본 등록
 python3 -m unittest discover -s tests    # 검사기 테스트
 ```
 
-검사기가 보는 것: 원본이 등록 뒤 바뀌거나 지워졌는지, 페이지마다 실제로 있는 근거가 적혔는지, frontmatter 모양, 제목과 파일 이름, 끊어진 링크, 대체된 페이지(`superseded_by`)를 유효한 페이지가 가리키는 것, 목차 누락, 페이지 길이, 규범의 승인 표시. 글의 내용이 맞는지는 보지 않는다.
+검사기가 보는 것: 원본이 등록 뒤 바뀌거나 지워졌는지, 페이지마다 실제로 있는 근거가 적혔는지, frontmatter 모양, 제목과 파일 이름, 끊어진 링크, 대체된 페이지(`superseded_by`)를 유효한 페이지가 가리키는 것, 퇴역한 용어를 유효한 페이지나 목차가 쓰는 것, 목차 누락, 페이지 길이, 규범의 승인 표시. 글의 내용이 맞는지는 보지 않는다.
+
+퇴역한 용어는 사람이 [retired-terms.txt](retired-terms.txt)에 `옛 용어 -> 지금 용어`로 적는다. 옛 이름으로 적힌 기록 페이지는 frontmatter의 `old_terms`에 그 용어를 적어 두면 걸리지 않는다. 링크의 대상 이름(`[[devloop 격리 실행]]`)과 원본(`raw/`)은 보지 않는다.
 
 GitHub Actions(`.github/workflows/ci.yml`)가 main에 push할 때와 PR마다 구조 검사와 검사기 테스트를 돌린다.
 
@@ -23,7 +25,7 @@ GitHub Actions(`.github/workflows/ci.yml`)가 main에 push할 때와 PR마다 �
   1. 사람이 `python3 tools/lint.py --collect-runs norms/runs`로 새 기록을 `raw/`에 들여와 등록하고 커밋한다. 이미 들여온 내용은 다시 들어오지 않는다. 기록에 비밀값이 찍혀 있지 않은지는 이때 사람이 본다.
   2. `factory scout`가 점검 `python3 tools/lint.py --uncited`를 돌린다. 어느 페이지도 근거로 삼지 않은 원본이 있으면 `draft` 일감이 생긴다.
   3. 사람이 그 일감을 `ready`로 올리면 에이전트가 관찰 페이지를 쓰고 검토 요청을 올린다. 병합은 사람이 한다.
-- 이 저장소도 software-factory의 대상이 될 수 있다(`.factory.yaml`). 그때 `norms/`, `tools/`, `tests/`, `raw/MANIFEST`, `AGENTS.md`, `CLAUDE.md`는 보호 경로라서 에이전트가 바꾸면 멈춘다. 규범으로 올리는 일과 검사 기준을 바꾸는 일은 사람이 한다.
+- 이 저장소도 software-factory의 대상이 될 수 있다(`.factory.yaml`). 그때 `norms/`, `tools/`, `tests/`, `raw/MANIFEST`, `retired-terms.txt`, `AGENTS.md`, `CLAUDE.md`는 보호 경로라서 에이전트가 바꾸면 멈춘다. 규범으로 올리는 일과 검사 기준을 바꾸는 일은 사람이 한다.
 
 ## 확인한 것 (2026-12-09)
 
