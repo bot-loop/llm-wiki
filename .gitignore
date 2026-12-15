@@ -1,2 +1,3 @@
 norms/runs/
 __pycache__/
+.DS_Store
