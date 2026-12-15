@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """위키 구조 검사. 글의 내용이 맞는지는 보지 않고, 기계로 확인되는 규칙만 본다.
 
-사용: python3 tools/lint.py [--root 폴더] [--add-raw | --uncited | --stale-norms | --collect-runs 폴더 | --unused-norms 파일 [--since-days 일]]
+사용: python3 tools/lint.py [--root 폴더] [--add-raw | --uncited | --stale-norms | --collect-runs 폴더 | --unused-norms 파일 [--since-days 일] | --co-trigger [--max-bytes 바이트]]
 문제가 있으면 `경로: 사유`를 한 줄씩 적고 1로 끝난다.
 """
 from __future__ import annotations
@@ -344,6 +344,36 @@ def unused_norms(root: Path, used: set[str], today: datetime.date, days: int) ->
     return found
 
 
+def co_trigger(root: Path, max_bytes: int) -> list[str]:
+    """제목이 다른 규범의 제목 안에 들어 있어 늘 함께 지시에 들어가는 규범과, 그 묶음이 문맥 예산을 넘는 경우.
+
+    software-factory는 제목(소문자)이 일감 글에 나오는 규범을 이름순으로 `## 파일 이름` 머리와 함께 이어 붙이고,
+    합이 max_bytes를 넘게 하는 규범은 지시에서 뺀다 (internal/localmd/memory.go의 Context).
+    B의 제목에 A의 제목이 들어 있으면 B가 들어가는 일감에는 A도 반드시 들어간다. 일감마다 붙는 실행 기록의 몫은 세지 않는다.
+    """
+    sizes: dict[str, int] = {}  # 대체되지 않은 규범의 제목 -> 문맥에서 차지하는 바이트
+    for path in sorted((root / "norms").glob("*.md")):
+        try:
+            meta, _ = read_page(path)
+        except FrontmatterError:
+            continue  # 머리말 문제는 check가 알린다
+        title = nfc(path.stem)
+        if "superseded_by" in meta or len(title) < MIN_NORM_TITLE:
+            continue  # software-factory가 문맥에 넣지 않는 규범
+        text = path.read_bytes().decode("utf-8").strip()
+        sizes[title] = len(f"## {path.name}\n\n{text}\n\n".encode("utf-8"))
+    found: list[str] = []
+    for title in sorted(sizes):
+        inside = [other for other in sorted(sizes) if other != title and other.lower() in title.lower()]
+        for other in inside:
+            found.append(f"norms/{title}.md: 제목에 규범 「{other}」의 제목이 들어 있어 이 규범이 들어가는 일감에는 norms/{other}.md도 함께 들어갑니다")
+        total = sizes[title] + sum(sizes[other] for other in inside)
+        if inside and total > max_bytes:
+            together = ", ".join(f"norms/{other}.md" for other in inside)
+            found.append(f"norms/{title}.md: 이 규범이 들어가는 일감에 함께 들어가는 규범({together})과 합이 {total}바이트입니다 (예산 {max_bytes}바이트). software-factory가 이름순으로 담다가 넘는 규범을 지시에서 뺍니다")
+    return found
+
+
 def check(root: Path) -> list[str]:
     problems: list[str] = []
     pages: dict[str, str] = {}   # 제목 -> 경로
@@ -499,10 +529,17 @@ def main(argv: list[str]) -> int:
     parser.add_argument("--collect-runs", type=Path, metavar="폴더", help="software-factory의 실행 기록 폴더에서 새 기록을 원본으로 들여온다")
     parser.add_argument("--unused-norms", metavar="파일", help="한 줄에 하나씩 적은 쓰인 규범 파일 이름(-는 표준 입력)에 없는 규범이 있으면 적고 1로 끝난다")
     parser.add_argument("--since-days", type=int, default=90, metavar="일", help="--unused-norms에서 승인한 지 이 날수가 안 된 규범은 적지 않는다 (기본 90)")
+    parser.add_argument("--co-trigger", action="store_true", help="제목이 겹쳐 함께 지시에 들어가는 규범과 그 합이 --max-bytes를 넘는 묶음이 있으면 적고 1로 끝난다")
+    parser.add_argument("--max-bytes", type=int, default=8000, metavar="바이트", help="--co-trigger의 문맥 예산. software-factory의 memory.max_bytes (기본 8000)")
     args = parser.parse_args(argv)
     if args.unused_norms is not None:
         text = sys.stdin.read() if args.unused_norms == "-" else Path(args.unused_norms).read_text(encoding="utf-8")
         found = unused_norms(args.root, set(text.splitlines()), datetime.date.today(), args.since_days)
+        for line in found:
+            print(line)
+        return 1 if found else 0
+    if args.co_trigger:
+        found = co_trigger(args.root, args.max_bytes)
         for line in found:
             print(line)
         return 1 if found else 0

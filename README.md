@@ -11,6 +11,7 @@ python3 tools/lint.py                    # 구조 검사
 python3 tools/lint.py --add-raw          # 새 원본 등록
 python3 tools/lint.py --stale-norms      # 근거가 승인 뒤에 고쳐진 규범
 python3 tools/lint.py --unused-norms used.txt  # 사용 기록에 없는 규범
+python3 tools/lint.py --co-trigger          # 제목이 겹쳐 함께 들어가는 규범과 예산을 넘는 묶음
 python3 -m unittest discover -s tests    # 검사기 테스트
 ```
 
@@ -57,6 +58,7 @@ GitHub Actions(`.github/workflows/ci.yml`)가 main에 push할 때와 PR마다 �
   bin/ontology -C ~/projects -sum count context page dropped=0 'started_at>=90d' | tail -n +2 | cut -f1 > used.txt
   python3 tools/lint.py --unused-norms used.txt --since-days 90
   ```
+- 제목이 다른 규범의 제목 안에 들어 있는 규범(「배포」와 「배포 절차」)은 긴 제목이 나오는 일감에 늘 함께 들어간다. `python3 tools/lint.py --co-trigger`가 그런 쌍을 적고, 함께 들어가는 묶음의 합이 예산을 넘으면 그 묶음도 적고 1로 끝난다. 예산은 `--max-bytes`(기본 8000)로 프로젝트의 `memory.max_bytes`와 같은 값을 준다. 크기는 팩토리가 붙이는 `## 파일 이름` 머리까지 세고, 일감마다 뒤에 붙는 실행 기록의 몫은 세지 않는다. 서로 무관한 두 제목이 한 일감에 함께 나오는 경우는 일감 글에 달려 있어 보지 않는다. 찾기만 하고, 제목을 바꾸거나 합치거나 대체 표시를 하는 것은 사람이 한다.
 - 이 저장소도 software-factory의 대상이 될 수 있다(`.factory.yaml`). 그때 `norms/`, `tools/`, `tests/`, `raw/MANIFEST`, `retired-terms.txt`, `AGENTS.md`, `CLAUDE.md`는 보호 경로라서 에이전트가 바꾸면 멈춘다. 규범으로 올리는 일과 검사 기준을 바꾸는 일은 사람이 한다.
 - 에이전트에게 맡길 일감은 이슈 양식 「에이전트 일감」(`.github/ISSUE_TEMPLATE/agent-task.md`)으로 쓴다.
 
