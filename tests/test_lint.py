@@ -499,6 +499,26 @@ class LintTest(unittest.TestCase):
         self.assertEqual(lint.candidates(self.root), ([], []))
         self.assertEqual(lint.main(["--root", str(self.root), "--candidates"]), 0)
 
+    def test_compression_lists_pages_longer_than_their_sources(self):
+        # 원본 raw/2026-12-08-a.md는 「원본」 6바이트다. 파일 전체의 바이트로 센다.
+        self.write("raw/2026-12-08-b.md", "가" * 100)
+        lint.add_raw(self.root)
+        self.write("wiki/나.md", PAGE.format(title="나", sources="raw/2026-12-08-a.md, raw/2026-12-08-b.md", body="짧은 요약"))
+        self.write("wiki/다.md", PAGE.format(title="다", sources="raw/2026-12-08-b.md", body="대체된 페이지").replace("updated:", "superseded_by: 나\nupdated:", 1))
+        self.write("wiki/index.md", "# 목차\n- [[가]]\n- [[나]]\n- [[다]]\n")
+        size = {name: len((self.root / f"wiki/{name}.md").read_bytes()) for name in ("가", "나")}
+        over, total = lint.compression(self.root)
+        self.assertEqual(over, [f"wiki/가.md: 페이지가 {size['가']}바이트로 근거 원본 합(6바이트)보다 큽니다 (비율 {size['가'] / 6:.2f}). 요약이 원본보다 길면 줄이세요"])
+        # 전체 합에서는 두 페이지가 함께 쓴 원본을 한 번만 센다. 대체된 페이지는 보지 않는다.
+        pages = size["가"] + size["나"]
+        self.assertEqual(total, f"wiki/: 관찰 페이지 2개 합 {pages}바이트, 근거 원본 2개 합 306바이트 (비율 {pages / 306:.2f})")
+        self.assertEqual(lint.main(["--root", str(self.root), "--compression"]), 1)
+        # 구조 검사는 그대로 통과한다. 경고 전용이다.
+        self.assertEqual(self.problems(), [])
+        self.write("wiki/가.md", PAGE.format(title="가", sources="raw/2026-12-08-b.md", body="요약"))
+        self.assertEqual(lint.compression(self.root)[0], [])
+        self.assertEqual(lint.main(["--root", str(self.root), "--compression"]), 0)
+
     def test_superseded_page(self):
         old = "---\ntitle: 옛\nsources: [raw/2026-12-08-a.md]\nupdated: 2026-12-08\nsuperseded_by: {by}\n---\n본문\n"
         self.write("wiki/옛.md", old.format(by="가"))
