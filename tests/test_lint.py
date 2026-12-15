@@ -89,6 +89,17 @@ class LintTest(unittest.TestCase):
         self.assertProblem("wiki/index.md: wiki/나.md가 목차에 없습니다")
         self.assertFalse(any("코드 안은 무시" in p for p in self.problems()))
 
+    def test_page_in_subfolder(self):
+        for d in ("wiki/sub", "norms/sub", "norms/runs"):
+            (self.root / d).mkdir()
+        self.write("norms/runs/T-1.md", "### 실행 기록\n")
+        self.assertEqual(self.problems(), [])
+        self.write("wiki/sub/나.md", PAGE.format(title="나", sources="raw/a.md", body="본문"))
+        self.write("norms/sub/규칙.md", "머리말 없는 글")
+        self.assertProblem("wiki/sub/나.md: 하위 폴더의 글은 검사도 받지 않고 목차에서도 닿지 않습니다. wiki/ 바로 아래에 두세요")
+        self.assertProblem("norms/sub/규칙.md: 하위 폴더의 글은")
+        self.assertFalse(any("norms/runs" in p for p in self.problems()))
+
     def test_norm_needs_approval_and_stays_short(self):
         self.write("wiki/index.md", "- [[가]]\n- [[규칙]]\n")
         self.write("norms/규칙.md", PAGE.format(title="규칙", sources="wiki/가.md", body="본문"))

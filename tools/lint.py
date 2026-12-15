@@ -18,6 +18,7 @@ PAGE_DIRS = ("wiki", "norms")
 INDEX = "wiki/index.md"
 MANIFEST = "raw/MANIFEST"
 RETIRED = "retired-terms.txt"
+RUNS = "norms/runs/"
 RAW_EXEMPT = {"MANIFEST", "README.md"}
 MAX_LINES = {"wiki": 200, "norms": 80}
 REQUIRED = {"wiki": {"title", "sources", "updated"}, "norms": {"title", "sources", "updated", "approved_by", "approved_on"}}
@@ -195,6 +196,10 @@ def check(root: Path) -> list[str]:
         if not folder.is_dir():
             continue
         # 바로 아래 파일만 페이지다. norms/runs/에는 software-factory의 실행 기록이 쌓인다.
+        for path in sorted(folder.rglob("*.md")):
+            rel = path.relative_to(root).as_posix()
+            if path.parent != folder and not rel.startswith(RUNS):
+                problems.append(f"{rel}: 하위 폴더의 글은 검사도 받지 않고 목차에서도 닿지 않습니다. {kind}/ 바로 아래에 두세요")
         for path in sorted(folder.glob("*.md")):
             rel = path.relative_to(root).as_posix()
             if rel == INDEX:
