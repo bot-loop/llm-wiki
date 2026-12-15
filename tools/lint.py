@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """위키 구조 검사. 글의 내용이 맞는지는 보지 않고, 기계로 확인되는 규칙만 본다.
 
-사용: python3 tools/lint.py [--root 폴더] [--add-raw | --uncited | --stale-norms | --collect-runs 폴더 | --unused-norms 파일 [--since-days 일] | --co-trigger [--max-bytes 바이트] | --norm-effect 파일 | --overdue | --weak-norms | --conflicts | --candidates | --compression | --similar]
+사용: python3 tools/lint.py [--root 폴더] [--add-raw | --uncited | --stale-norms | --collect-runs 폴더 | --unused-norms 파일 [--since-days 일] | --co-trigger [--max-bytes 바이트] | --norm-effect 파일 | --overdue | --weak-norms | --conflicts | --candidates | --compression | --similar | --orphans]
 문제가 있으면 `경로: 사유`를 한 줄씩 적고 1로 끝난다.
 """
 from __future__ import annotations
@@ -640,6 +640,43 @@ def similar_pages(root: Path) -> list[str]:
     return found
 
 
+def linked_titles(root: Path) -> set[str]:
+    """유효한 페이지(wiki/, norms/에서 대체되지 않은 것)의 본문 링크가 가리키는 제목. 목차와 자기 링크는 뺀다.
+
+    대체된 페이지는 문맥에도 목차의 유효한 페이지에도 없어 그 링크를 따라 닿는 사람이 없다고 본다.
+    """
+    found: set[str] = set()
+    for d in PAGE_DIRS:
+        for path in sorted((root / d).glob("*.md")):
+            try:
+                meta, body = read_page(path)
+            except FrontmatterError:
+                continue  # 목차이거나, 머리말 문제는 check가 알린다
+            if "superseded_by" not in meta:
+                found.update(name for name in links(body) if name != nfc(path.stem))
+    return found
+
+
+def orphans(root: Path) -> list[str]:
+    """목차 말고는 어느 유효한 페이지도 가리키지 않는 유효한 관찰 페이지.
+
+    규범은 링크가 아니라 제목으로 문맥에 들어가므로 보지 않는다. 구조 검사에 넣지 않는다. 넣으면 지금 있는 페이지가 걸려
+    모든 에이전트의 검증이 실패한다.
+    """
+    linked = linked_titles(root)
+    found: list[str] = []
+    for path in sorted((root / "wiki").glob("*.md")):
+        try:
+            meta, _ = read_page(path)
+        except FrontmatterError:
+            continue
+        title = nfc(path.stem)
+        if "superseded_by" not in meta and title not in linked:
+            rel = nfc(path.relative_to(root).as_posix())
+            found.append(f"{rel}: 목차 말고 이 페이지를 가리키는 페이지가 없습니다. 관련 페이지에서 [[{title}]]로 잇거나 superseded_by로 대체 표시를 하세요")
+    return found
+
+
 def co_trigger(root: Path, max_bytes: int) -> list[str]:
     """제목이 다른 규범의 제목 안에 들어 있어 늘 함께 지시에 들어가는 규범과, 그 묶음이 문맥 예산을 넘는 경우.
 
@@ -899,6 +936,7 @@ def main(argv: list[str]) -> int:
     task.add_argument("--candidates", action="store_true", help="관찰 페이지들의 비슷한 규범 후보를 묶어 적고, 서로 다른 원본에서 나온 묶음이 있으면 1로 끝난다")
     task.add_argument("--compression", action="store_true", help="근거 원본보다 큰 관찰 페이지가 있으면 적고 1로 끝난다. 끝에 위키 전체의 비율을 적는다")
     task.add_argument("--similar", action="store_true", help="본문이나 제목이 거의 같은 페이지 쌍이 있으면 적고 1로 끝난다")
+    task.add_argument("--orphans", action="store_true", help="목차 말고 들어오는 링크가 없는 관찰 페이지가 있으면 적고 1로 끝난다")
     task.add_argument("--weak-norms", action="store_true", help=f"근거 원본이 모두 약한 방식으로 읽은 것({READING}에 적은 초록만, 검색 발췌, 2차)인 규범이 있으면 적고 1로 끝난다")
     task.add_argument("--overdue", action="store_true", help="재확인 기한(review_after)이 지난 페이지가 있으면 적고 1로 끝난다")
     task.add_argument("--norm-effect", metavar="파일", help="실행마다 문맥에 오른 페이지의 TSV(-는 표준 입력)로 규범이 들어간 실행과 빠진 실행의 결과를 나란히 적는다. 읽지 못한 행이 있으면 1")
@@ -930,6 +968,11 @@ def main(argv: list[str]) -> int:
         return 1 if over else 0
     if args.similar:
         found = similar_pages(args.root)
+        for line in found:
+            print(line)
+        return 1 if found else 0
+    if args.orphans:
+        found = orphans(args.root)
         for line in found:
             print(line)
         return 1 if found else 0
