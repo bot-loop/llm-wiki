@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """위키 구조 검사. 글의 내용이 맞는지는 보지 않고, 기계로 확인되는 규칙만 본다.
 
-사용: python3 tools/lint.py [--root 폴더] [--add-raw | --uncited | --stale-norms | --collect-runs 폴더 | --unused-norms 파일 [--since-days 일] | --co-trigger [--max-bytes 바이트] | --norm-effect 파일 | --overdue | --weak-norms | --conflicts]
+사용: python3 tools/lint.py [--root 폴더] [--add-raw | --uncited | --stale-norms | --collect-runs 폴더 | --unused-norms 파일 [--since-days 일] | --co-trigger [--max-bytes 바이트] | --norm-effect 파일 | --overdue | --weak-norms | --conflicts | --candidates]
 문제가 있으면 `경로: 사유`를 한 줄씩 적고 1로 끝난다.
 """
 from __future__ import annotations
@@ -9,6 +9,7 @@ from __future__ import annotations
 import argparse
 import datetime
 import hashlib
+import itertools
 import re
 import sys
 import unicodedata
@@ -56,6 +57,10 @@ RUN_RAW = "-실행-"
 # AGENTS.md: 원본끼리 어긋나면 둘 다 적고 어긋난다고 밝힌다. 관찰 페이지는 이 절에 적는다.
 CONFLICTS = "어긋나는 것"
 SHORT_ITEM = 80
+# AGENTS.md: 한 번 나온 규범 제안은 이 절에 두고, 서로 다른 원본에서 두 번 나온 것만 규범으로 올린다.
+CANDIDATES = "규범 후보"
+# 2글자 조각 Jaccard. 2026-12-10 위키에서 뜻이 같은 후보 쌍이 0.28, 그다음 쌍이 0.171이었다.
+CANDIDATE_SIMILARITY = 0.25
 WORD = "A-Za-z0-9_"
 DECOMPOSED = "파일 이름의 자모가 풀려 있습니다(NFD). 화면에는 같아 보여도 git과 다른 도구는 다른 이름으로 봅니다. README의 명령으로 조합형(NFC)으로 바꾸세요."
 META_LINE = re.compile(r"^([a-z_]+):(?: (.*))?$")
@@ -493,6 +498,61 @@ def conflicts(root: Path) -> tuple[list[str], list[str]]:
     return pages, norms
 
 
+def grams(text: str, n: int) -> set[str]:
+    """공백을 뺀 n글자 조각. 한국어는 조사가 낱말에 붙어 낱말 집합으로는 같은 말도 겹치지 않는다."""
+    text = re.sub(r"\s+", "", nfc(text).lower())
+    return {text[i:i + n] for i in range(len(text) - n + 1)}
+
+
+def jaccard(a: set, b: set) -> float:
+    return len(a & b) / len(a | b) if a or b else 0.0
+
+
+def candidates(root: Path) -> tuple[list[str], list[str]]:
+    """여러 관찰 페이지의 `## 규범 후보`에서 비슷한 항목끼리 묶는다.
+
+    근거 원본이 겹치지 않는 두 페이지에서 나온 묶음은 승격 기준(서로 다른 원본에서 두 번)을 채운 듯한 것으로 앞 목록에,
+    근거가 겹치는 페이지끼리의 묶음은 같은 원본을 나눠 요약한 것일 수 있어 뒤 목록에 둔다. 올릴지는 사람이 정한다.
+    """
+    items: list[tuple[str, str, set[str]]] = []  # (페이지 경로, 항목, 2글자 조각)
+    sources: dict[str, set[str]] = {}  # 페이지 경로 -> 근거 원본
+    for path in sorted((root / "wiki").glob("*.md")):
+        try:
+            meta, body = read_page(path)
+        except FrontmatterError:
+            continue  # 목차이거나, 머리말 문제는 check가 알린다
+        if "superseded_by" in meta:
+            continue
+        rel = nfc(path.relative_to(root).as_posix())
+        sources[rel] = set(meta.get("sources", []))
+        items += [(rel, item, grams(item, 2)) for item in section_items(body, CANDIDATES)]
+    group = list(range(len(items)))  # 항목 번호 -> 묶음의 대표 번호
+
+    def head(i: int) -> int:
+        while group[i] != i:
+            i = group[i]
+        return i
+
+    for i, j in itertools.combinations(range(len(items)), 2):
+        if items[i][0] != items[j][0] and jaccard(items[i][2], items[j][2]) >= CANDIDATE_SIMILARITY:
+            group[head(j)] = head(i)
+    members: dict[int, list[int]] = {}
+    for i in range(len(items)):
+        members.setdefault(head(i), []).append(i)
+    ready: list[str] = []
+    rest: list[str] = []
+    for found in members.values():
+        pages = sorted({items[i][0] for i in found})
+        if len(pages) < 2:
+            continue
+        where, first = ", ".join(pages), short(items[found[0]][1])
+        if any(not sources[a] & sources[b] for a, b in itertools.combinations(pages, 2)):
+            ready.append(f"{where}: 비슷한 규범 후보 {len(found)}건이 서로 다른 원본에서 나왔습니다. 규범으로 올릴지 사람이 보세요: {first}")
+        else:
+            rest.append(f"{where}: 비슷한 규범 후보 {len(found)}건. 근거 원본이 겹쳐 서로 다른 원본으로 세지 않습니다: {first}")
+    return ready, rest
+
+
 def co_trigger(root: Path, max_bytes: int) -> list[str]:
     """제목이 다른 규범의 제목 안에 들어 있어 늘 함께 지시에 들어가는 규범과, 그 묶음이 문맥 예산을 넘는 경우.
 
@@ -734,6 +794,7 @@ def main(argv: list[str]) -> int:
     parser.add_argument("--unused-norms", metavar="파일", help="한 줄에 하나씩 적은 쓰인 규범 파일 이름(-는 표준 입력)에 없는 규범이 있으면 적고 1로 끝난다")
     parser.add_argument("--since-days", type=int, default=90, metavar="일", help="--unused-norms에서 승인한 지 이 날수가 안 된 규범은 적지 않는다 (기본 90)")
     parser.add_argument("--conflicts", action="store_true", help="관찰 페이지의 「어긋나는 것」 항목을 적고, 그런 페이지를 근거로 둔 규범이 있으면 1로 끝난다")
+    parser.add_argument("--candidates", action="store_true", help="관찰 페이지들의 비슷한 규범 후보를 묶어 적고, 서로 다른 원본에서 나온 묶음이 있으면 1로 끝난다")
     parser.add_argument("--weak-norms", action="store_true", help=f"근거 원본이 모두 약한 방식으로 읽은 것({READING}에 적은 초록만, 검색 발췌, 2차)인 규범이 있으면 적고 1로 끝난다")
     parser.add_argument("--overdue", action="store_true", help="재확인 기한(review_after)이 지난 페이지가 있으면 적고 1로 끝난다")
     parser.add_argument("--norm-effect", metavar="파일", help="실행마다 문맥에 오른 페이지의 TSV(-는 표준 입력)로 규범이 들어간 실행과 빠진 실행의 결과를 나란히 적는다. 읽지 못한 행이 있으면 1")
@@ -751,6 +812,11 @@ def main(argv: list[str]) -> int:
         for line in pages + norms:
             print(line)
         return 1 if norms else 0
+    if args.candidates:
+        ready, rest = candidates(args.root)
+        for line in ready + rest:
+            print(line)
+        return 1 if ready else 0
     if args.weak_norms:
         found = weak_norms(args.root)
         for line in found:
