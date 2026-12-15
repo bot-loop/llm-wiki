@@ -217,6 +217,27 @@ class LintTest(unittest.TestCase):
             self.write("wiki/가.md", PAGE.format(title="가", sources="raw/2026-12-10-b.md", body="본문").replace("2026-12-08", bad))
             self.assertFalse(any("wiki/가.md" in p and "보다 이릅니다" in p for p in self.problems()), bad)
 
+    def test_body_cites_raw_missing_from_sources(self):
+        self.write("raw/2026-12-08-b.md", "다른 원본")
+        lint.add_raw(self.root)
+        body = (
+            "근거는 raw/2026-12-08-a.md와 `raw/2026-12-08-b.md`, (raw/2026-12-09-없는-원본.md)\n"
+            "다시 `raw/2026-12-08-b.md`\n"
+            "날짜 없는 raw/…와 raw/README.md\n"
+            "```\nraw/2026-12-08-코드-안.md\n```"
+        )
+        self.write("wiki/가.md", PAGE.format(title="가", sources="raw/2026-12-08-a.md", body=body))
+        found = [p for p in self.problems() if "본문이 적은 원본" in p]
+        self.assertEqual(found, [
+            "wiki/가.md: 본문이 적은 원본 raw/2026-12-08-b.md가 sources에 없습니다. sources에 더하거나 본문에서 빼세요",
+            "wiki/가.md: 본문이 적은 원본 raw/2026-12-09-없는-원본.md가 sources에 없습니다. sources에 더하거나 본문에서 빼세요",
+        ])
+        self.write("wiki/가.md", PAGE.format(title="가", sources="raw/2026-12-08-a.md, raw/2026-12-08-b.md", body=body.replace("(raw/2026-12-09-없는-원본.md)", "")))
+        self.assertEqual(self.problems(), [])
+        self.write("wiki/index.md", "# 목차\n- [[가]]\n- [[규칙]]\n")
+        self.write("norms/규칙.md", NORM.format(title="규칙", sources="wiki/가.md", body="raw/2026-12-08-a.md에서 나왔다"))
+        self.assertProblem("norms/규칙.md: 본문이 적은 원본 raw/2026-12-08-a.md가 sources에 없습니다")
+
     def test_page_in_subfolder(self):
         for d in ("wiki/sub", "norms/sub", "norms/runs"):
             (self.root / d).mkdir()
