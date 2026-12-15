@@ -12,9 +12,9 @@ python3 tools/lint.py --add-raw          # 새 원본 등록
 python3 -m unittest discover -s tests    # 검사기 테스트
 ```
 
-검사기가 보는 것: 원본이 등록 뒤 바뀌거나 지워졌는지, 페이지마다 실제로 있는 근거가 적혔는지, frontmatter 모양, 제목과 파일 이름, 끊어진 링크, `wiki/`·`norms/`의 하위 폴더에 놓인 글(`norms/runs/`는 뺀다), 대체된 페이지(`superseded_by`)를 유효한 페이지가 링크로 가리키거나 유효한 규범이 근거(`sources`)로 삼는 것, 퇴역한 용어를 유효한 페이지나 목차가 쓰는 것, 목차 누락, 페이지 길이, 규범의 승인 표시. 글의 내용이 맞는지는 보지 않는다.
+검사기가 보는 것: 원본이 등록 뒤 바뀌거나 지워졌는지, 페이지마다 실제로 있는 근거가 적혔는지, frontmatter 모양, 제목과 파일 이름, 끊어진 링크, `wiki/`·`norms/`의 하위 폴더에 놓인 글(`norms/runs/`는 뺀다), 대체된 페이지(`superseded_by`)를 유효한 페이지가 링크로 가리키거나 유효한 규범이 근거(`sources`)로 삼는 것, 퇴역한 용어를 유효한 페이지나 목차, 이 파일, AGENTS.md가 쓰는 것, 목차 누락, 페이지 길이, 규범의 승인 표시. 글의 내용이 맞는지는 보지 않는다.
 
-퇴역한 용어는 사람이 [retired-terms.txt](retired-terms.txt)에 `옛 용어 -> 지금 용어`로 적는다. 같은 옛 용어를 두 줄에 적으면 뒤 줄이 걸린다. 옛 이름으로 적힌 기록 페이지는 frontmatter의 `old_terms`에 그 용어를 적어 두면 걸리지 않는다. 링크의 대상 이름(`[[devloop 격리 실행]]`)과 원본(`raw/`)은 보지 않는다.
+퇴역한 용어는 사람이 [retired-terms.txt](retired-terms.txt)에 `옛 용어 -> 지금 용어`로 적는다. 같은 옛 용어를 두 줄에 적으면 뒤 줄이 걸린다. 옛 이름으로 적힌 기록 페이지는 frontmatter의 `old_terms`에 그 용어를 적어 두면 걸리지 않는다. 목차와 이 파일, AGENTS.md에는 그런 예외가 없어 늘 지금 용어로 쓴다. 링크의 대상 이름(`[[devloop 격리 실행]]`)과 원본(`raw/`)은 보지 않는다.
 
 GitHub Actions(`.github/workflows/ci.yml`)가 main에 push할 때와 PR마다 구조 검사와 검사기 테스트를 돌린다.
 

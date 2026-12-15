@@ -173,6 +173,16 @@ class LintTest(unittest.TestCase):
         self.assertProblem("wiki/index.md: 퇴역한 용어 '옛이름'을 씁니다")
         self.assertProblem("retired-terms.txt: 2번째 줄이 `옛 용어 -> 지금 용어` 모양이 아닙니다")
 
+    def test_retired_term_in_readme_and_agents(self):
+        self.write("retired-terms.txt", "옛이름 -> 새이름\nold/ -> new/\n")
+        self.write("README.md", "# 위키\n새이름을 쓴다. 옛 기록은 [[옛이름 기록]]에 있다.\n")
+        self.write("AGENTS.md", "# 규칙\n브랜치는 `new/T-1`로 만든다.\n")
+        self.assertEqual(self.problems(), [])
+        self.write("README.md", "# 위키\n```sh\n옛이름 scout\n```\n")
+        self.write("AGENTS.md", "# 규칙\n브랜치는 `old/T-1`로 만든다.\n")
+        self.assertProblem("README.md: 퇴역한 용어 '옛이름'을 씁니다. 지금 용어는 '새이름'입니다")
+        self.assertProblem("AGENTS.md: 퇴역한 용어 'old/'을 씁니다. 지금 용어는 'new/'입니다")
+
     def test_retired_term_listed_twice(self):
         self.write("retired-terms.txt", "옛이름 -> 새이름\n# 설명\n옛이름 -> 다른이름\n")
         self.assertProblem("retired-terms.txt: 3번째 줄의 옛 용어 '옛이름'은 1번째 줄에 이미 있습니다. 한 줄만 남기세요")
