@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """위키 구조 검사. 글의 내용이 맞는지는 보지 않고, 기계로 확인되는 규칙만 본다.
 
-사용: python3 tools/lint.py [--root 폴더] [--add-raw | --uncited | --stale-norms | --collect-runs 폴더 | --unused-norms 파일 [--since-days 일] | --co-trigger [--max-bytes 바이트] | --norm-effect 파일 | --overdue | --weak-norms | --conflicts | --candidates | --compression | --similar | --orphans]
+사용: python3 tools/lint.py [--root 폴더] [--add-raw | --uncited | --stale-norms | --collect-runs 폴더 | --unused-norms 파일 [--since-days 일] | --co-trigger [--max-bytes 바이트] | --norm-effect 파일 | --overdue | --weak-norms | --conflicts | --candidates | --compression | --similar | --orphans | --cold [일]]
 문제가 있으면 `경로: 사유`를 한 줄씩 적고 1로 끝난다.
 """
 from __future__ import annotations
@@ -677,6 +677,44 @@ def orphans(root: Path) -> list[str]:
     return found
 
 
+def cold(root: Path, today: datetime.date, days: int) -> list[str]:
+    """updated가 days일 이상 지났고, 목차 말고 가리키는 페이지도 근거로 삼은 유효한 규범도 없는 유효한 관찰 페이지.
+
+    위키 안에는 페이지를 읽은 기록이 없어 링크와 규범 근거로 쓰임을 가늠한다. 지우지 않고 사람이 고칠지 대체할지 정하게 적기만 한다.
+    """
+    linked = linked_titles(root)
+    cited: set[str] = set()  # 유효한 규범이 근거로 삼은 관찰 페이지의 경로
+    for path in sorted((root / "norms").glob("*.md")):
+        try:
+            meta, _ = read_page(path)
+        except FrontmatterError:
+            continue  # 머리말 문제는 check가 알린다
+        if "superseded_by" not in meta:
+            cited.update(meta.get("sources", []))
+    found: list[str] = []
+    for path in sorted((root / "wiki").glob("*.md")):
+        try:
+            meta, _ = read_page(path)
+        except FrontmatterError:
+            continue  # 목차이거나, 머리말 문제는 check가 알린다
+        rel = nfc(path.relative_to(root).as_posix())
+        updated = meta.get("updated", "")
+        if "superseded_by" in meta or nfc(path.stem) in linked or rel in cited:
+            continue
+        if not (DATE.match(updated) and on_calendar(updated)):
+            continue  # 날짜 문제는 check가 알린다
+        if (today - datetime.date.fromisoformat(updated)).days >= days:
+            found.append(f"{rel}: {days}일 이상 고치지 않았고(updated {updated}) 목차 말고 가리키는 페이지도 근거로 삼은 규범도 없습니다. 아직 맞는지 보고 고치거나 superseded_by로 대체 표시를 하세요")
+    return found
+
+
+def positive_days(text: str) -> int:
+    days = int(text)
+    if days < 1:
+        raise argparse.ArgumentTypeError(f"날수는 1 이상이어야 합니다: {text}")
+    return days
+
+
 def co_trigger(root: Path, max_bytes: int) -> list[str]:
     """제목이 다른 규범의 제목 안에 들어 있어 늘 함께 지시에 들어가는 규범과, 그 묶음이 문맥 예산을 넘는 경우.
 
@@ -937,6 +975,7 @@ def main(argv: list[str]) -> int:
     task.add_argument("--compression", action="store_true", help="근거 원본보다 큰 관찰 페이지가 있으면 적고 1로 끝난다. 끝에 위키 전체의 비율을 적는다")
     task.add_argument("--similar", action="store_true", help="본문이나 제목이 거의 같은 페이지 쌍이 있으면 적고 1로 끝난다")
     task.add_argument("--orphans", action="store_true", help="목차 말고 들어오는 링크가 없는 관찰 페이지가 있으면 적고 1로 끝난다")
+    task.add_argument("--cold", nargs="?", const=180, type=positive_days, metavar="일", help="updated가 이 날수(기본 180) 이상 지났고 목차 말고 가리키는 페이지도 근거로 삼은 규범도 없는 관찰 페이지가 있으면 적고 1로 끝난다")
     task.add_argument("--weak-norms", action="store_true", help=f"근거 원본이 모두 약한 방식으로 읽은 것({READING}에 적은 초록만, 검색 발췌, 2차)인 규범이 있으면 적고 1로 끝난다")
     task.add_argument("--overdue", action="store_true", help="재확인 기한(review_after)이 지난 페이지가 있으면 적고 1로 끝난다")
     task.add_argument("--norm-effect", metavar="파일", help="실행마다 문맥에 오른 페이지의 TSV(-는 표준 입력)로 규범이 들어간 실행과 빠진 실행의 결과를 나란히 적는다. 읽지 못한 행이 있으면 1")
@@ -973,6 +1012,11 @@ def main(argv: list[str]) -> int:
         return 1 if found else 0
     if args.orphans:
         found = orphans(args.root)
+        for line in found:
+            print(line)
+        return 1 if found else 0
+    if args.cold is not None:
+        found = cold(args.root, datetime.date.today(), args.cold)
         for line in found:
             print(line)
         return 1 if found else 0

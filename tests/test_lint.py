@@ -768,6 +768,43 @@ class LintTest(unittest.TestCase):
         self.write("norms/규칙.md", NORM.format(title="규칙", sources="wiki/나.md", body="[[가]]").replace("---\n[[가]]", "superseded_by: 다\n---\n[[가]]"))
         self.assertEqual([line.split(":")[0] for line in lint.orphans(self.root)], ["wiki/가.md"])
 
+    def test_cold_lists_old_unused_pages(self):
+        page = "---\ntitle: {title}\nsources: [raw/2026-12-08-a.md]\nupdated: {updated}\n---\n{body}\n"
+        self.write("wiki/가.md", page.format(title="가", updated="2026-12-08", body="본문"))
+        self.write("wiki/나.md", page.format(title="나", updated="2026-12-09", body="본문"))
+        self.write("wiki/다.md", page.format(title="다", updated="2026-12-08", body="[[라]]"))
+        self.write("wiki/라.md", page.format(title="라", updated="2026-12-08", body="본문"))
+        self.write("wiki/마.md", page.format(title="마", updated="2026-12-08", body="본문"))
+        self.write("wiki/옛.md", page.format(title="옛", updated="2026-12-08", body="본문").replace("---\n본문", "superseded_by: 가\n---\n본문"))
+        self.write("norms/규칙.md", NORM.format(title="규칙", sources="wiki/마.md", body="본문"))
+        self.write("wiki/index.md", "# 목차\n- [[가]]\n- [[나]]\n- [[다]]\n- [[라]]\n- [[마]]\n- [[옛]]\n- [[규칙]]\n")
+        self.assertEqual(self.problems(), [])
+        # 정확히 날수만큼 지난 페이지(가, 다)는 걸리고 하루 덜 지난 나는 걸리지 않는다.
+        # 라는 다가 가리키고, 마는 규범이 근거로 삼고, 옛은 대체되어 빠진다.
+        found = lint.cold(self.root, lint.datetime.date(2026, 12, 18), 10)
+        self.assertEqual(found, [
+            "wiki/가.md: 10일 이상 고치지 않았고(updated 2026-12-08) 목차 말고 가리키는 페이지도 근거로 삼은 규범도 없습니다. 아직 맞는지 보고 고치거나 superseded_by로 대체 표시를 하세요",
+            "wiki/다.md: 10일 이상 고치지 않았고(updated 2026-12-08) 목차 말고 가리키는 페이지도 근거로 삼은 규범도 없습니다. 아직 맞는지 보고 고치거나 superseded_by로 대체 표시를 하세요",
+        ])
+        self.assertEqual(lint.cold(self.root, lint.datetime.date(2026, 12, 17), 10), [])
+        # 대체된 규범의 근거는 세지 않는다.
+        self.write("norms/규칙.md", NORM.format(title="규칙", sources="wiki/마.md", body="본문").replace("---\n본문", "superseded_by: 다\n---\n본문"))
+        self.assertIn("wiki/마.md", [line.split(":")[0] for line in lint.cold(self.root, lint.datetime.date(2026, 12, 18), 10)])
+        # 명령줄: 기본 180일, 날수는 1 이상. 오늘에서 셈한 updated로 페이지 하나만 남긴다.
+        for name in ("나", "다", "라", "마", "옛"):
+            (self.root / "wiki" / f"{name}.md").unlink()
+        (self.root / "norms" / "규칙.md").unlink()
+        today = lint.datetime.date.today()
+        for days, code in ((180, 1), (179, 0)):
+            updated = (today - lint.datetime.timedelta(days=days)).isoformat()
+            self.write("wiki/가.md", page.format(title="가", updated=updated, body="본문"))
+            self.assertEqual(lint.main(["--root", str(self.root), "--cold"]), code, days)
+        self.assertEqual(lint.main(["--root", str(self.root), "--cold", "179"]), 1)
+        for bad in ("0", "-1"):
+            with mock.patch("sys.stderr", io.StringIO()), self.assertRaises(SystemExit) as raised:
+                lint.main(["--root", str(self.root), "--cold", bad])
+            self.assertEqual(raised.exception.code, 2)
+
     def test_similar_pages_lists_near_duplicate_pages(self):
         body = "\n".join(f"- {n}번째 실행에서 검증 명령이 {n * 7}초 걸렸고 재작업은 {n % 3}번이었다." for n in range(1, 11))
         self.write("wiki/배포 기록.md", PAGE.format(title="배포 기록", sources="raw/2026-12-08-a.md", body=body))
@@ -885,6 +922,7 @@ class LintTest(unittest.TestCase):
             ["--max-bytes", "100"],
             ["--overdue", "--max-bytes", "100"],
             ["--orphans", "--similar"],
+            ["--cold", "--orphans"],
         ):
             with mock.patch("sys.stderr", io.StringIO()) as err, self.assertRaises(SystemExit) as raised:
                 lint.main(["--root", str(self.root), *options])
