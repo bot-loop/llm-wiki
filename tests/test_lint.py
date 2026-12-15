@@ -196,6 +196,27 @@ class LintTest(unittest.TestCase):
         self.assertProblem("wiki/index.md: wiki/나.md가 목차에 없습니다")
         self.assertFalse(any("코드 안은 무시" in p for p in self.problems()))
 
+    def test_updated_before_source_date(self):
+        self.write("raw/2026-12-10-b.md", "나중 원본")
+        self.write("raw/2026-12-11-c.md", "더 나중 원본")
+        lint.add_raw(self.root)
+        # 근거 날짜와 같은 updated는 된다.
+        self.write("wiki/가.md", PAGE.format(title="가", sources="raw/2026-12-08-a.md, raw/2026-12-10-b.md", body="본문").replace("updated: 2026-12-08", "updated: 2026-12-10"))
+        self.assertEqual(self.problems(), [])
+        self.write("wiki/가.md", PAGE.format(title="가", sources="raw/2026-12-08-a.md, raw/2026-12-10-b.md, raw/2026-12-11-c.md", body="본문"))
+        found = [p for p in self.problems() if "보다 이릅니다" in p]
+        self.assertEqual(found, [
+            "wiki/가.md: updated(2026-12-08)가 근거 raw/2026-12-10-b.md의 날짜(2026-12-10)보다 이릅니다. 근거를 더한 날로 updated를 고치세요",
+            "wiki/가.md: updated(2026-12-08)가 근거 raw/2026-12-11-c.md의 날짜(2026-12-11)보다 이릅니다. 근거를 더한 날로 updated를 고치세요",
+        ])
+        self.write("wiki/index.md", "# 목차\n- [[가]]\n- [[규칙]]\n")
+        self.write("norms/규칙.md", NORM.format(title="규칙", sources="raw/2026-12-10-b.md", body="본문"))
+        self.assertProblem("norms/규칙.md: updated(2026-12-08)가 근거 raw/2026-12-10-b.md의 날짜(2026-12-10)보다 이릅니다")
+        # 날짜 모양이 아니거나 달력에 없는 updated는 날짜 검사만 알린다.
+        for bad in ("2026-1-08", "2026-02-30"):
+            self.write("wiki/가.md", PAGE.format(title="가", sources="raw/2026-12-10-b.md", body="본문").replace("2026-12-08", bad))
+            self.assertFalse(any("wiki/가.md" in p and "보다 이릅니다" in p for p in self.problems()), bad)
+
     def test_page_in_subfolder(self):
         for d in ("wiki/sub", "norms/sub", "norms/runs"):
             (self.root / d).mkdir()
