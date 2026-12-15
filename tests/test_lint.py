@@ -835,6 +835,33 @@ class LintTest(unittest.TestCase):
         self.assertEqual(lint.newer_sources(self.root), [])
         self.assertEqual(lint.main(["--root", str(self.root), "--newer-sources"]), 0)
 
+    def test_superseded_lists_history_and_missing_back_links(self):
+        self.assertEqual(lint.superseded(self.root), ([], []))
+        self.assertEqual(lint.main(["--root", str(self.root), "--superseded"]), 0)
+        old = "---\ntitle: {title}\nsources: [raw/2026-12-08-a.md]\nupdated: 2026-12-08\nsuperseded_by: {by}\n---\n본문\n"
+        self.write("wiki/옛.md", old.format(title="옛", by="가"))
+        self.write("wiki/낡은.md", old.format(title="낡은", by="가"))
+        self.write("wiki/가.md", PAGE.format(title="가", sources="raw/2026-12-08-a.md", body="경위는 [[낡은]]\n```\n[[옛]]\n```"))
+        self.write("norms/옛 규칙.md", NORM.format(title="옛 규칙", sources="wiki/가.md", body="본문").replace("---\n본문", "superseded_by: 새 규칙\n---\n본문"))
+        self.write("norms/새 규칙.md", NORM.format(title="새 규칙", sources="wiki/가.md", body="[[옛 규칙]]을 대신한다"))
+        self.write("wiki/index.md", "# 목차\n- [[가]]\n- [[옛]]\n- [[낡은]]\n- [[옛 규칙]]\n- [[새 규칙]]\n")
+        self.assertEqual(self.problems(), [])
+        history, missing = lint.superseded(self.root)
+        self.assertEqual(history, [
+            "norms/옛 규칙.md: norms/새 규칙.md가 대신합니다",
+            "wiki/낡은.md: wiki/가.md가 대신합니다",
+            "wiki/옛.md: wiki/가.md가 대신합니다",
+        ])
+        # 코드 블록 안의 링크는 가리키는 것으로 세지 않는다.
+        self.assertEqual(missing, ["wiki/가.md: 대체한 페이지 [[옛]]을 본문에서 가리키지 않습니다. 무엇이 바뀌었는지 경위를 적으며 [[옛]]으로 이으세요"])
+        self.assertEqual(lint.main(["--root", str(self.root), "--superseded"]), 1)
+        self.write("wiki/가.md", PAGE.format(title="가", sources="raw/2026-12-08-a.md", body="경위는 [[낡은]], [[옛]]"))
+        self.assertEqual(lint.superseded(self.root)[1], [])
+        self.assertEqual(lint.main(["--root", str(self.root), "--superseded"]), 0)
+        # 대상이 없는 superseded_by는 구조 검사가 알리고 여기서는 건너뛴다.
+        self.write("wiki/옛.md", old.format(title="옛", by="없는 페이지"))
+        self.assertEqual([line.split(":")[0] for line in lint.superseded(self.root)[0]], ["norms/옛 규칙.md", "wiki/낡은.md"])
+
     def test_similar_pages_lists_near_duplicate_pages(self):
         body = "\n".join(f"- {n}번째 실행에서 검증 명령이 {n * 7}초 걸렸고 재작업은 {n % 3}번이었다." for n in range(1, 11))
         self.write("wiki/배포 기록.md", PAGE.format(title="배포 기록", sources="raw/2026-12-08-a.md", body=body))
@@ -954,6 +981,7 @@ class LintTest(unittest.TestCase):
             ["--orphans", "--similar"],
             ["--cold", "--orphans"],
             ["--newer-sources", "--cold"],
+            ["--superseded", "--newer-sources"],
         ):
             with mock.patch("sys.stderr", io.StringIO()) as err, self.assertRaises(SystemExit) as raised:
                 lint.main(["--root", str(self.root), *options])
