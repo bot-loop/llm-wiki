@@ -82,6 +82,18 @@ META_LINE = re.compile(r"^([a-z_]+):(?: (.*))?$")
 # YAML에서 따옴표 없는 값의 첫 글자가 되면 오류가 나거나 다른 뜻이 되는 글자.
 YAML_START = "@%`*&!|>'\"[]{},#"
 YAML_NULL = {"~", "null", "Null", "NULL"}
+# 원본은 등록한 뒤 고칠 수 없어 등록하기 전에 비밀값으로 보이는 글자를 찾는다. 값은 출력하지 않고 종류만 적는다.
+# 접두사 뒤 길이와 글자 종류를 요구해 패턴을 낱말로 적은 글(`ghp_`, `password=`)은 걸리지 않는다.
+SECRET_PATTERNS = (
+    ("GitHub 토큰", re.compile(r"(?<![A-Za-z0-9_])gh[pousr]_[A-Za-z0-9]{36,}")),
+    ("GitHub 세분화 토큰", re.compile(r"(?<![A-Za-z0-9_])github_pat_[A-Za-z0-9_]{22,}")),
+    ("sk- 키", re.compile(r"(?<![A-Za-z0-9_-])sk-[A-Za-z0-9_-]{20,}")),
+    ("Slack 토큰", re.compile(r"(?<![A-Za-z0-9_])xox[abposr]-[A-Za-z0-9-]{10,}")),
+    ("AWS 액세스 키", re.compile(r"(?<![A-Z0-9])(?:AKIA|ASIA)[0-9A-Z]{16}(?![A-Z0-9])")),
+    ("개인 키", re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----")),
+    # 값이 영숫자로 시작해야 걸린다. $VAR, ***, <값> 꼴은 비밀값을 적은 것이 아니다.
+    ("비밀번호 대입", re.compile(r"(?i)(?<![A-Za-z0-9_])(?:password|passwd|pwd)\s*[=:]\s*['\"]?[A-Za-z0-9][^\s'\"`]{7,}")),
+)
 
 
 def nfc(text: str) -> str:
@@ -317,9 +329,28 @@ def misnamed(name: str) -> str:
     return f"{name}: 이름이 raw/YYYY-MM-DD-무엇.md 모양이 아니라 등록하지 않습니다. 이름을 고치거나 raw/ 밖으로 옮기세요"
 
 
-def add_raw(root: Path) -> list[str]:
-    """목록에 없고 이름이 규칙에 맞는 원본만 덧붙인다. 이미 있는 줄은 고치지 않는다."""
+def secret_hits(text: str) -> list[tuple[int, str]]:
+    """비밀값으로 보이는 글자가 든 줄의 번호(1부터)와 패턴 종류."""
+    return [(n, kind) for n, line in enumerate(text.split("\n"), 1) for kind, pattern in SECRET_PATTERNS if pattern.search(line)]
+
+
+def read_raw(root: Path, name: str) -> str:
+    return (root / name).read_text(encoding="utf-8", errors="replace")
+
+
+def leak_lines(where: str, hits: list[tuple[int, str]], first_line: int = 1) -> list[str]:
+    return [f"{where}:{first_line + n - 1}: 비밀값으로 보이는 글자({kind})가 있어 등록하지 않습니다. 고친 뒤 다시 실행하세요" for n, kind in hits]
+
+
+def raw_leaks(root: Path) -> list[str]:
+    """이름은 맞지만 비밀값으로 보이는 글자가 있어 등록하지 않은 원본의 줄."""
     new, _ = unregistered(root)
+    return [line for name in new for line in leak_lines(name, secret_hits(read_raw(root, name)))]
+
+
+def add_raw(root: Path) -> list[str]:
+    """목록에 없고 이름이 규칙에 맞고 비밀값으로 보이는 글자가 없는 원본만 덧붙인다. 이미 있는 줄은 고치지 않는다."""
+    new = [name for name in unregistered(root)[0] if not secret_hits(read_raw(root, name))]
     if new:
         with (root / MANIFEST).open("a", encoding="utf-8") as f:
             for name in new:
@@ -327,24 +358,44 @@ def add_raw(root: Path) -> list[str]:
     return new
 
 
+def new_records(root: Path, src: Path) -> list[tuple[int, str]]:
+    """기록 파일에서 아직 원본으로 들여오지 않은 기록과 그 기록이 시작하는 줄 번호(1부터)."""
+    # 같은 기록 파일에서 들여온 원본. 같은 날 다시 들여온 것은 이름 끝에 -2, -3이 붙는다.
+    earlier = re.compile(rf"raw/\d{{4}}-\d{{2}}-\d{{2}}{RUN_RAW}{re.escape(nfc(src.stem))}(-\d+)?\.md")
+    seen = {
+        record.strip()
+        for name in read_manifest(root)
+        if earlier.fullmatch(name) and (root / name).is_file()  # 지워진 원본은 check가 알린다
+        for record in RECORD.split((root / name).read_text(encoding="utf-8"))
+    }
+    new, line = [], 1
+    for record in RECORD.split(src.read_text(encoding="utf-8")):
+        if record.strip() and record.strip() not in seen:
+            new.append((line, record))
+        line += record.count("\n")
+    return new
+
+
+def run_leaks(root: Path, runs: Path) -> list[str]:
+    """아직 들여오지 않은 기록 가운데 비밀값으로 보이는 글자가 있는 줄. 줄 번호는 기록 파일 안의 줄이다."""
+    return [
+        line
+        for src in sorted(runs.glob("*.md"))
+        for first, record in new_records(root, src)
+        for line in leak_lines(src.as_posix(), secret_hits(record), first)
+    ]
+
+
 def collect_runs(root: Path, runs: Path, today: str) -> list[str]:
     """software-factory가 남긴 실행 기록 중 아직 원본에 없는 기록을 원본으로 들여와 등록한다.
 
     기록 파일은 실행할 때마다 뒤에 덧붙으므로, 앞서 들여온 기록을 뺀 나머지가 그날 날짜의 새 원본이 된다.
+    새 기록에 비밀값으로 보이는 글자가 있는 기록 파일은 raw/에 쓰지 않는다. 작업 트리에 남으면 함께 커밋될 수 있다.
     """
-    registered = read_manifest(root)
     for src in sorted(runs.glob("*.md")):
-        # 같은 기록 파일에서 들여온 원본. 같은 날 다시 들여온 것은 이름 끝에 -2, -3이 붙는다.
         stem = nfc(src.stem)
-        earlier = re.compile(rf"raw/\d{{4}}-\d{{2}}-\d{{2}}{RUN_RAW}{re.escape(stem)}(-\d+)?\.md")
-        seen = {
-            record.strip()
-            for name in registered
-            if earlier.fullmatch(name) and (root / name).is_file()  # 지워진 원본은 check가 알린다
-            for record in RECORD.split((root / name).read_text(encoding="utf-8"))
-        }
-        new = [record for record in RECORD.split(src.read_text(encoding="utf-8")) if record.strip() and record.strip() not in seen]
-        if not new:
+        new = [record for _, record in new_records(root, src)]
+        if not new or any(secret_hits(record) for record in new):
             continue
         dst = root / "raw" / f"{today}{RUN_RAW}{stem}.md"
         n = 2
@@ -1143,7 +1194,10 @@ def main(argv: list[str]) -> int:
         _, bad = unregistered(args.root)
         for name in bad:
             print(misnamed(name))
-        return 1 if bad else 0
+        leaks = raw_leaks(args.root) + (run_leaks(args.root, args.collect_runs) if args.collect_runs else [])
+        for line in leaks:
+            print(line)
+        return 1 if bad or leaks else 0
     if args.uncited:
         missing = uncited(args.root)
         for name in missing:

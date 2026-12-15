@@ -71,7 +71,7 @@ GitHub Actions(`.github/workflows/ci.yml`)가 main에 push할 때와 PR마다 �
 
 - 문맥으로 쓰기: software-factory의 `factory.yaml`에 `memory: {dir: <이 저장소>/norms, max_bytes: 8000}`. 일감 글에 규범 페이지의 제목이 나오면 그 페이지가 구현 지시에 자료로 들어간다. 관찰이 아니라 규범만 넣는 이유는, 사람이 고른 짧은 글일 때만 도움이 된다는 조사 결과 때문이다.
 - software-factory가 남기는 실행 기록은 `norms/runs/`에 쌓이고 git에는 넣지 않는다. 이 기록을 위키로 되돌리는 순서는 이렇다.
-  1. 사람이 `python3 tools/lint.py --collect-runs norms/runs`로 새 기록을 `raw/`에 들여와 등록하고 커밋한다. 기록 파일은 실행마다 뒤에 덧붙는데, 앞서 들여온 기록(`### `로 시작하는 단위)은 빼고 덧붙은 기록만 새 원본이 된다. 기록에 비밀값이 찍혀 있지 않은지는 이때 사람이 본다.
+  1. 사람이 `python3 tools/lint.py --collect-runs norms/runs`로 새 기록을 `raw/`에 들여와 등록하고 커밋한다. 기록 파일은 실행마다 뒤에 덧붙는데, 앞서 들여온 기록(`### `로 시작하는 단위)은 빼고 덧붙은 기록만 새 원본이 된다. 등록하기 전에 토큰 접두사, 개인 키 머리, `password=` 꼴 같은 비밀값으로 보이는 글자를 찾으면 그 기록 파일은 들여오지 않고 파일과 줄 번호, 패턴 종류만 적고 1로 끝난다(`--add-raw`도 같다). 오탐이면 기록을 고쳐 다시 돌린다. 패턴은 모양만 보므로 그 밖의 비밀값은 여전히 사람이 본다.
   2. `factory scout`가 점검 `python3 tools/lint.py --uncited`를 돌린다. 어느 페이지도 근거로 삼지 않은 원본이 있으면 `draft` 일감이 생긴다.
   3. 사람이 그 일감을 `ready`로 올리면 에이전트가 관찰 페이지를 쓰고 검토 요청을 올린다. 병합은 사람이 한다.
 - 규범이 근거로 삼은 관찰 페이지가 승인한 날(`approved_on`) 뒤에 고쳐지면(`updated`) 규범이 낡았을 수 있다. `factory scout`가 점검 `python3 tools/lint.py --stale-norms`를 돌려 그런 규범이 있으면 `draft` 일감을 만든다. 이 일감은 사람이 푼다. 규범을 다시 읽어 고치거나 그대로 두고 `approved_on`을 근거의 `updated` 이후 날짜로 올린다. `norms/`는 보호 경로라서 `ready`로 올려도 에이전트는 풀지 못하고 멈춘다. 구조 검사에는 넣지 않았다. 넣으면 에이전트가 관찰 페이지를 고칠 때마다 검증이 실패한다.
