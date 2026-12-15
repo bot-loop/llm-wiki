@@ -95,8 +95,12 @@ def read_manifest(root: Path) -> dict[str, str]:
 
 
 def read_retired(root: Path) -> tuple[dict[str, str], list[str]]:
-    """퇴역 용어 목록(옛 용어 -> 지금 용어)과 읽지 못한 줄. `#`로 시작하는 줄은 설명이다."""
+    """퇴역 용어 목록(옛 용어 -> 지금 용어)과 읽지 못한 줄. `#`로 시작하는 줄은 설명이다.
+
+    같은 옛 용어가 다시 나오면 먼저 나온 줄을 남기고 뒤 줄을 문제로 알린다.
+    """
     terms: dict[str, str] = {}
+    first: dict[str, int] = {}  # 옛 용어 -> 처음 나온 줄 번호
     problems: list[str] = []
     path = root / RETIRED
     if not path.exists():
@@ -105,8 +109,11 @@ def read_retired(root: Path) -> tuple[dict[str, str], list[str]]:
         if not line.strip() or line.startswith("#"):
             continue
         old, _, new = (part.strip() for part in line.partition("->"))
-        if old and new:
+        if old in first:
+            problems.append(f"{RETIRED}: {n}번째 줄의 옛 용어 {old!r}은 {first[old]}번째 줄에 이미 있습니다. 한 줄만 남기세요")
+        elif old and new:
             terms[old] = new
+            first[old] = n
         else:
             problems.append(f"{RETIRED}: {n}번째 줄이 `옛 용어 -> 지금 용어` 모양이 아닙니다: {line!r}")
     return terms, problems
