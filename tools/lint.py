@@ -1,13 +1,14 @@
 #!/usr/bin/env python3
 """위키 구조 검사. 글의 내용이 맞는지는 보지 않고, 기계로 확인되는 규칙만 본다.
 
-사용: python3 tools/lint.py [--root 폴더] [--add-raw | --uncited | --stale-norms | --collect-runs 폴더 | --unused-norms 파일 [--since-days 일] | --co-trigger [--max-bytes 바이트] | --norm-effect 파일 | --overdue | --weak-norms | --conflicts | --candidates | --compression]
+사용: python3 tools/lint.py [--root 폴더] [--add-raw | --uncited | --stale-norms | --collect-runs 폴더 | --unused-norms 파일 [--since-days 일] | --co-trigger [--max-bytes 바이트] | --norm-effect 파일 | --overdue | --weak-norms | --conflicts | --candidates | --compression | --similar]
 문제가 있으면 `경로: 사유`를 한 줄씩 적고 1로 끝난다.
 """
 from __future__ import annotations
 
 import argparse
 import datetime
+import difflib
 import hashlib
 import itertools
 import re
@@ -63,6 +64,9 @@ SHORT_ITEM = 80
 CANDIDATES = "규범 후보"
 # 2글자 조각 Jaccard. 2026-12-10 위키에서 뜻이 같은 후보 쌍이 0.28, 그다음 쌍이 0.171이었다.
 CANDIDATE_SIMILARITY = 0.25
+# 본문 3글자 조각 Jaccard와 제목의 difflib 비율. 2026-12-10 위키에서 가장 비슷한 쌍이 본문 0.104, 제목 0.69였다.
+SIMILAR_BODY = 0.3
+SIMILAR_TITLE = 0.8
 WORD = "A-Za-z0-9_"
 DECOMPOSED = "파일 이름의 자모가 풀려 있습니다(NFD). 화면에는 같아 보여도 git과 다른 도구는 다른 이름으로 봅니다. README의 명령으로 조합형(NFC)으로 바꾸세요."
 META_LINE = re.compile(r"^([a-z_]+):(?: (.*))?$")
@@ -583,6 +587,28 @@ def compression(root: Path) -> tuple[list[str], str]:
     return over, f"wiki/: 관찰 페이지 {pages}개 합 {page_bytes}바이트, 근거 원본 {len(used)}개 합 {raw_bytes}바이트 (비율 {ratio:.2f})"
 
 
+def similar_pages(root: Path) -> list[str]:
+    """본문이나 제목이 거의 같은 유효한 페이지 쌍. 같은 주제를 날짜만 달리해 다시 쓴 페이지를 사람이 합칠지 보게 한다."""
+    pages: list[tuple[str, str, set[str]]] = []  # (경로, 제목, 본문의 3글자 조각)
+    for d in PAGE_DIRS:
+        for path in sorted((root / d).glob("*.md")):
+            try:
+                meta, body = read_page(path)
+            except FrontmatterError:
+                continue  # 목차이거나, 머리말 문제는 check가 알린다
+            if "superseded_by" not in meta:
+                pages.append((nfc(path.relative_to(root).as_posix()), nfc(path.stem), grams(body, 3)))
+    found: list[str] = []
+    for (a, a_title, a_body), (b, b_title, b_body) in itertools.combinations(sorted(pages), 2):
+        body = jaccard(a_body, b_body)
+        if body >= SIMILAR_BODY:
+            found.append(f"{a}: {b}와 본문이 비슷합니다 (3글자 조각 겹침 {body:.2f}). 한 주제면 합치거나 superseded_by로 대체 표시를 하세요")
+        title = difflib.SequenceMatcher(None, a_title, b_title).ratio()
+        if title >= SIMILAR_TITLE:
+            found.append(f"{a}: {b}와 제목이 비슷합니다 (비율 {title:.2f}). 같은 주제인지 확인하세요")
+    return found
+
+
 def co_trigger(root: Path, max_bytes: int) -> list[str]:
     """제목이 다른 규범의 제목 안에 들어 있어 늘 함께 지시에 들어가는 규범과, 그 묶음이 문맥 예산을 넘는 경우.
 
@@ -826,6 +852,7 @@ def main(argv: list[str]) -> int:
     parser.add_argument("--conflicts", action="store_true", help="관찰 페이지의 「어긋나는 것」 항목을 적고, 그런 페이지를 근거로 둔 규범이 있으면 1로 끝난다")
     parser.add_argument("--candidates", action="store_true", help="관찰 페이지들의 비슷한 규범 후보를 묶어 적고, 서로 다른 원본에서 나온 묶음이 있으면 1로 끝난다")
     parser.add_argument("--compression", action="store_true", help="근거 원본보다 큰 관찰 페이지가 있으면 적고 1로 끝난다. 끝에 위키 전체의 비율을 적는다")
+    parser.add_argument("--similar", action="store_true", help="본문이나 제목이 거의 같은 페이지 쌍이 있으면 적고 1로 끝난다")
     parser.add_argument("--weak-norms", action="store_true", help=f"근거 원본이 모두 약한 방식으로 읽은 것({READING}에 적은 초록만, 검색 발췌, 2차)인 규범이 있으면 적고 1로 끝난다")
     parser.add_argument("--overdue", action="store_true", help="재확인 기한(review_after)이 지난 페이지가 있으면 적고 1로 끝난다")
     parser.add_argument("--norm-effect", metavar="파일", help="실행마다 문맥에 오른 페이지의 TSV(-는 표준 입력)로 규범이 들어간 실행과 빠진 실행의 결과를 나란히 적는다. 읽지 못한 행이 있으면 1")
@@ -853,6 +880,11 @@ def main(argv: list[str]) -> int:
         for line in over + [total]:
             print(line)
         return 1 if over else 0
+    if args.similar:
+        found = similar_pages(args.root)
+        for line in found:
+            print(line)
+        return 1 if found else 0
     if args.weak_norms:
         found = weak_norms(args.root)
         for line in found:

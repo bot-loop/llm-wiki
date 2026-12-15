@@ -18,6 +18,7 @@ python3 tools/lint.py --weak-norms          # 근거 원본을 모두 약한 방
 python3 tools/lint.py --conflicts           # 관찰 페이지의 어긋나는 것 목록과 그것을 근거로 둔 규범
 python3 tools/lint.py --candidates          # 여러 페이지의 비슷한 규범 후보 묶음
 python3 tools/lint.py --compression         # 근거 원본보다 큰 관찰 페이지와 위키 전체의 비율
+python3 tools/lint.py --similar             # 본문이나 제목이 거의 같은 페이지 쌍
 python3 -m unittest discover -s tests    # 검사기 테스트
 ```
 
