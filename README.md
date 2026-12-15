@@ -14,6 +14,7 @@ python3 tools/lint.py --unused-norms used.txt  # 사용 기록에 없는 규범
 python3 tools/lint.py --co-trigger          # 제목이 겹쳐 함께 들어가는 규범과 예산을 넘는 묶음
 python3 tools/lint.py --norm-effect runs.tsv  # 규범이 들어간 실행과 빠진 실행의 결과 비교
 python3 tools/lint.py --overdue             # 재확인 기한(review_after)이 지난 페이지
+python3 tools/lint.py --weak-norms          # 근거 원본을 모두 약한 방식으로 읽은 규범
 python3 -m unittest discover -s tests    # 검사기 테스트
 ```
 
@@ -41,6 +42,8 @@ python3 -c "import os,glob,unicodedata as u; [os.rename(p, u.normalize('NFC', p)
 ```
 
 퇴역한 용어는 사람이 [retired-terms.txt](retired-terms.txt)에 `옛 용어 -> 지금 용어`로 적는다. 같은 옛 용어를 두 줄에 적으면 뒤 줄이 걸린다. 옛 이름으로 적힌 기록 페이지는 frontmatter의 `old_terms`에 그 용어를 적어 두면 걸리지 않는다. 목차와 이 파일, AGENTS.md에는 그런 예외가 없어 늘 지금 용어로 쓴다. 링크의 대상 이름(`[[devloop 격리 실행]]`)과 원본(`raw/`)은 보지 않는다.
+
+원본을 어떻게 읽었는지는 사람이 저장소 루트의 `raw-reading.txt`에 `raw/파일.md -> 읽은 방식`으로 적는다. 방식은 `직독`, `요약 경유`, `초록만`, `검색 발췌`, `2차` 가운데 하나이고 `#` 줄은 설명이다. 등록한 원본은 고칠 수 없어 원본 밖의 표로 두었고, 한 원본 안에 방식이 섞이면 그 원본을 대표하는 방식을 고른다. `python3 tools/lint.py --weak-norms`는 근거 사슬 끝의 원본(규범이 적은 원본과 근거 관찰 페이지의 원본)이 모두 `초록만`, `검색 발췌`, `2차`인 규범과 표의 잘못된 줄을 적고 1로 끝난다. 방식이 적히지 않은 원본이 하나라도 있으면 그 규범은 적지 않는다. 지금 조사 원본 대부분이 요약 도구를 거쳤으므로 `요약 경유`는 약한 방식에 넣지 않았다. 표는 보호 경로라서 에이전트가 고치면 멈춘다.
 
 `--add-raw`는 이름이 `raw/YYYY-MM-DD-무엇.md`이고 그 날짜가 달력에 있는 파일만 등록한다. 등록한 원본은 이름도 바꿀 수 없어서 이름이 다른 파일과 `2026-13-99`처럼 없는 날짜를 적은 파일은 등록하지 않고 알린 뒤 1로 끝난다. frontmatter의 `updated`와 `approved_on`도 달력에 있는 날짜여야 한다. 점으로 시작하는 파일(`.DS_Store`)은 원본으로 세지 않고, `.DS_Store`는 `.gitignore`에 있어 git에도 들어가지 않는다.
 
