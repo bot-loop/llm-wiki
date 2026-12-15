@@ -10,6 +10,7 @@
 python3 tools/lint.py                    # 구조 검사
 python3 tools/lint.py --add-raw          # 새 원본 등록
 python3 tools/lint.py --stale-norms      # 근거가 승인 뒤에 고쳐진 규범
+python3 tools/lint.py --unused-norms used.txt  # 사용 기록에 없는 규범
 python3 -m unittest discover -s tests    # 검사기 테스트
 ```
 
@@ -50,6 +51,12 @@ GitHub Actions(`.github/workflows/ci.yml`)가 main에 push할 때와 PR마다 �
   2. `factory scout`가 점검 `python3 tools/lint.py --uncited`를 돌린다. 어느 페이지도 근거로 삼지 않은 원본이 있으면 `draft` 일감이 생긴다.
   3. 사람이 그 일감을 `ready`로 올리면 에이전트가 관찰 페이지를 쓰고 검토 요청을 올린다. 병합은 사람이 한다.
 - 규범이 근거로 삼은 관찰 페이지가 승인한 날(`approved_on`) 뒤에 고쳐지면(`updated`) 규범이 낡았을 수 있다. `factory scout`가 점검 `python3 tools/lint.py --stale-norms`를 돌려 그런 규범이 있으면 `draft` 일감을 만든다. 이 일감은 사람이 푼다. 규범을 다시 읽어 고치거나 그대로 두고 `approved_on`을 근거의 `updated` 이후 날짜로 올린다. `norms/`는 보호 경로라서 `ready`로 올려도 에이전트는 풀지 못하고 멈춘다. 구조 검사에는 넣지 않았다. 넣으면 에이전트가 관찰 페이지를 고칠 때마다 검증이 실패한다.
+- 승인했는데 어느 일감의 지시에도 들어가지 않은 규범은 `python3 tools/lint.py --unused-norms <파일>`로 찾는다. 파일은 한 줄에 규범 파일 이름 하나(`배포 절차.md`)이고 `-`를 주면 표준 입력에서 읽는다. 목록에 없고 대체되지 않았으며 승인한 지 `--since-days`일(기본 90)이 지난 규범을 한 줄씩 적고 1로 끝난다. 찾기만 하고 고치지 않는다. 제목을 일감 글에 나올 낱말로 바꾸거나 대체 표시를 하는 것은 사람이 한다. 이름 목록은 software-factory의 저널(`<프로젝트>/.factory/journal.db`)에 있어서 위키의 작업 폴더나 CI, `factory scout`에서는 보이지 않는다. 그래서 사람이 프로젝트들이 있는 호스트에서 ontology로 목록을 만들어 돌린다. 기간은 목록을 만드는 쪽이 자르고 `--since-days`는 같은 값으로 준다. 아래는 dj258255/ontology#40이 병합된 뒤의 명령이고 객체와 조건 이름은 그 PR에서 확인한다(아직 돌려 보지 못했다).
+
+  ```sh
+  bin/ontology -C ~/projects -sum count context page dropped=0 'started_at>=90d' | tail -n +2 | cut -f1 > used.txt
+  python3 tools/lint.py --unused-norms used.txt --since-days 90
+  ```
 - 이 저장소도 software-factory의 대상이 될 수 있다(`.factory.yaml`). 그때 `norms/`, `tools/`, `tests/`, `raw/MANIFEST`, `retired-terms.txt`, `AGENTS.md`, `CLAUDE.md`는 보호 경로라서 에이전트가 바꾸면 멈춘다. 규범으로 올리는 일과 검사 기준을 바꾸는 일은 사람이 한다.
 - 에이전트에게 맡길 일감은 이슈 양식 「에이전트 일감」(`.github/ISSUE_TEMPLATE/agent-task.md`)으로 쓴다.
 
