@@ -347,6 +347,52 @@ class LintTest(unittest.TestCase):
         norm("배")
         self.assertEqual(lint.co_trigger(self.root, 10), [])
 
+    def test_co_trigger_lowercases_like_go(self):
+        # 팩토리는 Go strings.ToLower로 글자마다 소문자로 바꾼다. İ는 i가 되고 낱말 끝 Σ도 σ가 된다.
+        # software-factory Memory.Context로 확인: 일감 「İzmir 배포 작업」에 izmir.md와 İzmir 배포.md가 함께 들어간다.
+        for short_title, long_title in (("izmir", "İzmir 배포"), ("ΟΔΟΣ", "οδοσ 배포")):
+            for title in (short_title, long_title):
+                self.write(f"norms/{title}.md", NORM.format(title=title, sources="wiki/가.md", body="본문"))
+            self.assertEqual(
+                lint.co_trigger(self.root, 8000),
+                [f"norms/{long_title}.md: 제목에 규범 「{short_title}」의 제목이 들어 있어 이 규범이 들어가는 일감에는 norms/{short_title}.md도 함께 들어갑니다"],
+            )
+            for title in (short_title, long_title):
+                (self.root / f"norms/{title}.md").unlink()
+        self.assertEqual(lint.go_lower("İzmir ΟΔΟΣ API"), "izmir οδοσ api")
+
+    def test_co_trigger_trims_like_go(self):
+        # 팩토리는 Go strings.TrimSpace로 파일 앞뒤의 공백(유니코드 White_Space)만 지운다. \x1c는 남기고 \u3000은 지운다.
+        self.write("norms/배포 절차.md", NORM.format(title="배포 절차", sources="wiki/가.md", body="본문"))
+        self.write("norms/배포.md", NORM.format(title="배포", sources="wiki/가.md", body="본문\n\x1c\n\u3000"))
+        total = sum(
+            len(f"## {title}.md\n\n{text}\n\n".encode("utf-8"))
+            for title, text in (
+                ("배포 절차", NORM.format(title="배포 절차", sources="wiki/가.md", body="본문").rstrip("\n")),
+                ("배포", NORM.format(title="배포", sources="wiki/가.md", body="본문\n\x1c").rstrip("\n")),
+            )
+        )
+        self.assertTrue(any(f"합이 {total}바이트입니다" in line for line in lint.co_trigger(self.root, total - 1)))
+        self.assertFalse(any("합이" in line for line in lint.co_trigger(self.root, total)))
+
+    def test_co_trigger_reports_composed_titles(self):
+        # 파일 이름의 자모가 풀려 있어도(NFD) 제목은 조합형으로 적는다. 구조 검사는 이름을 따로 알린다.
+        for title in ("배포", "배포 절차"):
+            self.write(unicodedata.normalize("NFD", f"norms/{title}.md"), NORM.format(title=title, sources="wiki/가.md", body="본문"))
+        self.assertEqual(
+            lint.co_trigger(self.root, 8000),
+            ["norms/배포 절차.md: 제목에 규범 「배포」의 제목이 들어 있어 이 규범이 들어가는 일감에는 norms/배포.md도 함께 들어갑니다"],
+        )
+
+    def test_co_trigger_budget_zero_or_less_is_unlimited(self):
+        # 팩토리는 MaxBytes > 0일 때만 상한을 건다. 0 이하는 무제한이라 예산 줄을 내지 않는다.
+        for title in ("배포", "배포 절차"):
+            self.write(f"norms/{title}.md", NORM.format(title=title, sources="wiki/가.md", body="본문"))
+        pair = "norms/배포 절차.md: 제목에 규범 「배포」의 제목이 들어 있어 이 규범이 들어가는 일감에는 norms/배포.md도 함께 들어갑니다"
+        for budget in (0, -1):
+            self.assertEqual(lint.co_trigger(self.root, budget), [pair])
+        self.assertEqual(len(lint.co_trigger(self.root, 1)), 2)
+
     def test_norm_effect_compares_runs_with_and_without_the_norm(self):
         self.write("norms/배포 절차.md", NORM.format(title="배포 절차", sources="wiki/가.md", body="본문"))
         self.write("norms/코드 리뷰.md", NORM.format(title="코드 리뷰", sources="wiki/가.md", body="본문"))
@@ -383,6 +429,58 @@ class LintTest(unittest.TestCase):
         with mock.patch("sys.stdin", io.StringIO("page\tdropped\n")):
             self.assertEqual(lint.main(["--root", str(self.root), "--norm-effect", "-"]), 1)
 
+    def test_norm_effect_needs_enough_runs_on_both_sides(self):
+        # 한쪽이라도 5건이 안 되면 판단 불가다. page의 풀린 자모(NFD)는 조합형으로 맞춰 견준다.
+        self.write("norms/배포 절차.md", NORM.format(title="배포 절차", sources="wiki/가.md", body="본문"))
+        page = unicodedata.normalize("NFD", "배포 절차.md")
+        for used, dropped in ((6, 2), (2, 6)):
+            rows = ["page\tdropped\toutcome\tattempts"]
+            rows += [f"{page}\t0\tpublished\t1"] * used + [f"{page}\t1\tfailed\t1"] * dropped
+            self.assertEqual(
+                lint.norm_effect(self.root, "\n".join(rows), "runs.tsv"),
+                ([f"norms/배포 절차.md: 판단 불가 (들어간 실행 {used}건, 빠진 실행 {dropped}건. 각 5건 이상일 때만 비교합니다) (승인 2026-12-08)"], []),
+            )
+
+    def test_norm_effect_rounds_half_up(self):
+        # 정수 퍼센트는 사사오입한다. 8건 중 1건은 12.5%라 13%, 8건 중 5건은 62.5%라 63%다.
+        self.write("norms/배포 절차.md", NORM.format(title="배포 절차", sources="wiki/가.md", body="본문"))
+        rows = ["page\tdropped\toutcome\tattempts"]
+        rows += [f"배포 절차.md\t0\t{'published' if i < 1 else 'failed'}\t1" for i in range(8)]
+        rows += [f"배포 절차.md\t1\t{'published' if i < 5 else 'failed'}\t1" for i in range(8)]
+        self.assertEqual(
+            lint.norm_effect(self.root, "\n".join(rows), "runs.tsv"),
+            (["norms/배포 절차.md: 들어간 실행 8건 published 13% 평균 시도 1.0, 빠진 실행 8건 published 63% 평균 시도 1.0 (승인 2026-12-08)"], []),
+        )
+
+    def test_norm_effect_reads_bom_and_padded_header(self):
+        # 표 도구가 저장한 TSV는 BOM이 붙거나 머리줄 칸에 공백이 남을 수 있다.
+        self.write("norms/배포 절차.md", NORM.format(title="배포 절차", sources="wiki/가.md", body="본문"))
+        body = "".join(f"배포 절차.md\t0\tpublished\t1\n" for _ in range(2))
+        expected = (["norms/배포 절차.md: 판단 불가 (들어간 실행 2건, 빠진 실행 0건. 각 5건 이상일 때만 비교합니다) (승인 2026-12-08)"], [])
+        for header in ("\ufeffpage\tdropped\toutcome\tattempts\n", "page \t dropped\toutcome\tattempts \n"):
+            self.assertEqual(lint.norm_effect(self.root, header + body, "runs.tsv"), expected)
+        listed = self.root / "runs.tsv"
+        listed.write_text("page\tdropped\toutcome\tattempts\n" + body, encoding="utf-8-sig")
+        self.assertEqual(lint.main(["--root", str(self.root), "--norm-effect", str(listed)]), 0)
+
+    def test_norm_effect_rejects_unknown_outcome(self):
+        # 팩토리의 실행 결과 값이 아닌 outcome은 실패로 세지 않고 읽지 못한 행으로 알린다. 좋은 행이 있어도 표를 내지 않는다.
+        self.write("norms/배포 절차.md", NORM.format(title="배포 절차", sources="wiki/가.md", body="본문"))
+        rows = ["page\tdropped\toutcome\tattempts"]
+        rows += [f"배포 절차.md\t{d}\t{o}\t1" for d in "01" for o in ("published", "skipped", "waiting", "no_change", "escalated", "blocked", "failed", "interrupted")]
+        self.assertEqual(lint.norm_effect(self.root, "\n".join(rows), "runs.tsv")[1], [])
+        rows += ["배포 절차.md\t1\tPublished\t1", "배포 절차.md\t1\tpublish\t1"]
+        self.assertEqual(
+            lint.norm_effect(self.root, "\n".join(rows), "runs.tsv"),
+            (
+                [],
+                [
+                    "runs.tsv:18: outcome은 published, skipped, waiting, no_change, escalated, blocked, failed, interrupted 가운데 하나여야 합니다: 'Published'",
+                    "runs.tsv:19: outcome은 published, skipped, waiting, no_change, escalated, blocked, failed, interrupted 가운데 하나여야 합니다: 'publish'",
+                ],
+            ),
+        )
+
     def test_overdue_lists_pages_past_their_review_date(self):
         def page(path, template, title, review, extra=""):
             text = template.format(title=title, sources="raw/2026-12-08-a.md", body="본문")
@@ -410,6 +508,13 @@ class LintTest(unittest.TestCase):
         self.write("wiki/가.md", PAGE.format(title="가", sources="raw/2026-12-08-a.md", body="본문"))
         self.write("norms/규칙.md", NORM.format(title="규칙", sources="raw/2026-12-08-a.md", body="본문"))
         self.assertEqual(lint.main(["--root", str(self.root), "--overdue"]), 0)
+
+    def test_overdue_reads_only_yyyy_mm_dd(self):
+        # 구조 검사가 거절하는 날짜 모양(20261201, 2026-W49-1)은 기한으로 세지 않는다. 파이썬 3.11부터 fromisoformat은 둘 다 읽는다.
+        for review in ("20261201", "2026-W49-1"):
+            self.write("wiki/가.md", PAGE.format(title="가", sources="raw/2026-12-08-a.md", body="본문").replace("updated:", f"review_after: {review}\nupdated:", 1))
+            self.assertProblem(f"wiki/가.md: review_after는 YYYY-MM-DD여야 합니다: '{review}'")
+            self.assertEqual(lint.overdue(self.root, lint.datetime.date(2026, 12, 10)), [])
 
     def test_weak_norms_lists_norms_resting_only_on_weakly_read_sources(self):
         self.write("raw/2026-12-08-b.md", "다른 원본")
@@ -448,6 +553,26 @@ class LintTest(unittest.TestCase):
                 "raw-reading.txt: 5번째 줄의 원본 raw/2026-12-08-a.md는 1번째 줄에 이미 있습니다. 한 줄만 남기세요",
             ],
         )
+
+    def test_weak_norms_skips_norms_with_unread_wiki_sources(self):
+        # 근거 관찰 페이지의 근거 원본을 알 수 없으면 그 규범이 약한지 모른다. 모르는 것을 약한 것으로 세지 않는다.
+        self.write("raw/2026-12-08-b.md", "다른 원본")
+        lint.add_raw(self.root)
+        self.write("raw-reading.txt", "raw/2026-12-08-a.md -> 초록만\nraw/2026-12-08-b.md -> 2차\n")
+        self.write("norms/규칙.md", NORM.format(title="규칙", sources="wiki/가.md, raw/2026-12-08-b.md", body="본문"))
+        self.assertEqual(len(lint.weak_norms(self.root)), 1)
+        for page in (
+            "---\ntitle: 가\nupdated: 2026-12-08\n---\n본문\n",  # sources 없음
+            PAGE.format(title="가", sources="", body="본문"),  # sources 비어 있음
+            "본문만\n",  # 머리말 없음
+        ):
+            self.write("wiki/가.md", page)
+            self.assertEqual(lint.weak_norms(self.root), [], page)
+        (self.root / "wiki/가.md").unlink()
+        self.assertEqual(lint.weak_norms(self.root), [])
+        # 근거가 하나도 없는 규범도 약하다고 적지 않는다.
+        self.write("norms/규칙.md", NORM.format(title="규칙", sources="", body="본문"))
+        self.assertEqual(lint.weak_norms(self.root), [])
 
     def test_conflicts_lists_open_conflicts_and_norms_resting_on_them(self):
         body = (
@@ -499,6 +624,42 @@ class LintTest(unittest.TestCase):
         self.assertEqual(lint.candidates(self.root), ([], []))
         self.assertEqual(lint.main(["--root", str(self.root), "--candidates"]), 0)
 
+    def test_conflicts_keeps_items_of_exactly_80_characters(self):
+        self.write("wiki/가.md", PAGE.format(title="가", sources="raw/2026-12-08-a.md", body="## 어긋나는 것\n\n- " + "가" * 80))
+        self.assertEqual(lint.conflicts(self.root)[0], ["wiki/가.md: 어긋나는 것: " + "가" * 80])
+
+    def test_candidates_boundaries(self):
+        self.write("raw/2026-12-08-b.md", "다른 원본")
+        lint.add_raw(self.root)
+
+        def page(title, source, item):
+            self.write(f"wiki/{title}.md", PAGE.format(title=title, sources=source, body=f"## 규범 후보\n\n- {item}\n"))
+
+        # 2글자 조각 겹침이 기준값(0.25)과 같으면 묶는다: 가나다라마바와 가나다사아자는 조각 8개 가운데 2개가 같다.
+        page("가", "raw/2026-12-08-a.md", "가나다라마바")
+        page("나", "raw/2026-12-08-b.md", "가나다사아자")
+        self.assertEqual(len(lint.candidates(self.root)[0]), 1)
+        # 대소문자만 다른 후보는 같은 후보다.
+        page("가", "raw/2026-12-08-a.md", "DEPLOY GATE")
+        page("나", "raw/2026-12-08-b.md", "deploy gate")
+        self.assertEqual(len(lint.candidates(self.root)[0]), 1)
+        # 세 페이지 묶음은 어느 두 페이지의 근거가 겹치지 않으면 서로 다른 원본에서 나온 것이다.
+        page("나", "raw/2026-12-08-a.md", "DEPLOY GATE")
+        page("다", "raw/2026-12-08-b.md", "DEPLOY GATE")
+        self.assertEqual(
+            lint.candidates(self.root),
+            (["wiki/가.md, wiki/나.md, wiki/다.md: 비슷한 규범 후보 3건이 서로 다른 원본에서 나왔습니다. 규범으로 올릴지 사람이 보세요: DEPLOY GATE"], []),
+        )
+
+    def test_similar_pages_body_boundary(self):
+        # 3글자 조각 겹침이 기준값(0.3)과 같으면 적는다: 두 본문의 조각 10개 가운데 3개가 같다.
+        self.write("wiki/알파.md", PAGE.format(title="알파", sources="raw/2026-12-08-a.md", body="abcdefgh"))
+        self.write("wiki/베타.md", PAGE.format(title="베타", sources="raw/2026-12-08-a.md", body="abcdexyzw"))
+        self.assertEqual(
+            lint.similar_pages(self.root),
+            ["wiki/베타.md: wiki/알파.md와 본문이 비슷합니다 (3글자 조각 겹침 0.30). 한 주제면 합치거나 superseded_by로 대체 표시를 하세요"],
+        )
+
     def test_compression_lists_pages_longer_than_their_sources(self):
         # 원본 raw/2026-12-08-a.md는 「원본」 6바이트다. 파일 전체의 바이트로 센다.
         self.write("raw/2026-12-08-b.md", "가" * 100)
@@ -518,6 +679,30 @@ class LintTest(unittest.TestCase):
         self.write("wiki/가.md", PAGE.format(title="가", sources="raw/2026-12-08-b.md", body="요약"))
         self.assertEqual(lint.compression(self.root)[0], [])
         self.assertEqual(lint.main(["--root", str(self.root), "--compression"]), 0)
+
+    def test_compression_skips_missing_and_empty_sources(self):
+        # 없는 근거와 0바이트 근거는 비율의 분모가 되지 못해 셈에서 뺀다. 모두 그런 페이지는 건너뛴다.
+        self.write("raw/2026-12-08-e.md", "")
+        lint.add_raw(self.root)
+        self.write("wiki/가.md", PAGE.format(title="가", sources="raw/2026-12-08-e.md", body="본문"))
+        self.assertEqual(lint.compression(self.root), ([], "wiki/: 관찰 페이지 0개 합 0바이트, 근거 원본 0개 합 0바이트 (비율 0.00)"))
+        self.assertEqual(lint.main(["--root", str(self.root), "--compression"]), 0)
+        self.write("wiki/가.md", PAGE.format(title="가", sources="raw/2026-12-08-a.md, raw/2026-12-08-e.md, raw/없음.md", body="본문"))
+        size = len((self.root / "wiki/가.md").read_bytes())
+        self.assertEqual(
+            lint.compression(self.root),
+            (
+                [f"wiki/가.md: 페이지가 {size}바이트로 근거 원본 합(6바이트)보다 큽니다 (비율 {size / 6:.2f}). 요약이 원본보다 길면 줄이세요"],
+                f"wiki/: 관찰 페이지 1개 합 {size}바이트, 근거 원본 1개 합 6바이트 (비율 {size / 6:.2f})",
+            ),
+        )
+        # 페이지가 근거 원본 합과 같으면 넘지 않은 것이다.
+        self.write("wiki/가.md", PAGE.format(title="가", sources="raw/2026-12-08-c.md", body="본문"))
+        size = len((self.root / "wiki/가.md").read_bytes())
+        self.write("raw/2026-12-08-c.md", "x" * size)
+        self.assertEqual(lint.compression(self.root)[0], [])
+        self.write("raw/2026-12-08-c.md", "x" * (size - 1))
+        self.assertEqual(len(lint.compression(self.root)[0]), 1)
 
     def test_similar_pages_lists_near_duplicate_pages(self):
         body = "\n".join(f"- {n}번째 실행에서 검증 명령이 {n * 7}초 걸렸고 재작업은 {n % 3}번이었다." for n in range(1, 11))
@@ -625,6 +810,22 @@ class LintTest(unittest.TestCase):
     def test_duplicate_title_across_folders(self):
         self.write("norms/가.md", NORM.format(title="가", sources="raw/2026-12-08-a.md", body="본문"))
         self.assertProblem("제목이 wiki/가.md와 겹칩니다")
+
+    def test_cli_rejects_options_that_cannot_run_together(self):
+        # main은 점검 하나만 돌린다. 둘 이상을 주거나 --max-bytes를 --co-trigger 없이 주면 조용히 무시하지 않고 오류로 끝난다.
+        for options in (
+            ["--overdue", "--co-trigger"],
+            ["--uncited", "--stale-norms"],
+            ["--add-raw", "--collect-runs", "norms/runs"],
+            ["--similar", "--norm-effect", "-"],
+            ["--max-bytes", "100"],
+            ["--overdue", "--max-bytes", "100"],
+        ):
+            with mock.patch("sys.stderr", io.StringIO()) as err, self.assertRaises(SystemExit) as raised:
+                lint.main(["--root", str(self.root), *options])
+            self.assertEqual(raised.exception.code, 2, options)
+            self.assertIn("error:", err.getvalue())
+        self.assertEqual(lint.main(["--root", str(self.root), "--co-trigger", "--max-bytes", "100"]), 0)
 
     def test_cli_exit_code(self):
         self.assertEqual(lint.main(["--root", str(self.root)]), 0)

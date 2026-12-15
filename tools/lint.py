@@ -46,8 +46,12 @@ SOURCE_PREFIX = {"wiki": ("raw/",), "norms": ("raw/", "wiki/")}
 # 일감에는 이 절 제목 가운데 하나가 꼭 있고 (internal/pipeline/prompts.go의 SpecProblem), 두 글자 미만인 제목은 건너뛴다.
 TASK_HEADINGS = ("완료 조건", "acceptance criteria")
 MIN_NORM_TITLE = 2
+# Go strings.TrimSpace가 지우는 글자(unicode.IsSpace). 파이썬 strip()은 여기에 \x1c~\x1f를 더 지운다.
+GO_SPACE = "\t\n\v\f\r \x85\xa0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a\u2028\u2029\u202f\u205f\u3000"
 # --norm-effect가 받는 TSV의 열. ontology의 context 객체(page, dropped)와 run 객체(outcome, attempts)의 속성 이름이다.
 EFFECT_COLUMNS = ("page", "dropped", "outcome", "attempts")
+# software-factory의 실행 결과 값 (internal/core/core.go의 Outcome 상수). 다른 값은 오타일 수 있어 실패로 세지 않는다.
+OUTCOMES = ("published", "skipped", "waiting", "no_change", "escalated", "blocked", "failed", "interrupted")
 MIN_EFFECT_RUNS = 5
 
 LINK = re.compile(r"\[\[([^\]|#]+)")
@@ -78,6 +82,15 @@ YAML_NULL = {"~", "null", "Null", "NULL"}
 def nfc(text: str) -> str:
     """한글을 조합형으로 맞춘다. macOS는 파일 이름의 자모를 풀어(NFD) 두기도 해서 같은 글자가 다른 글자열이 된다."""
     return unicodedata.normalize("NFC", text)
+
+
+def go_lower(text: str) -> str:
+    """software-factory가 제목을 견줄 때 쓰는 Go strings.ToLower와 같은 소문자.
+
+    Go는 글자마다 한 글자로 바꾼다. 파이썬 lower()는 İ(U+0130)를 두 글자로, 낱말 끝 Σ를 ς로 바꾼다.
+    Go 1.27과 파이썬 3.14를 모든 코드 포인트에서 견주면 이 방식과 다른 글자는 Unicode 17에서 새로 생긴 28자뿐이다.
+    """
+    return "".join("i" if c == "İ" else c.lower() for c in text)
 
 
 class FrontmatterError(ValueError):
@@ -380,10 +393,10 @@ def overdue(root: Path, today: datetime.date) -> list[str]:
                 continue  # 목차이거나, 머리말 문제는 check가 알린다
             if "superseded_by" in meta:
                 continue  # 대체된 페이지는 문맥과 목차의 유효한 페이지가 아니다
-            try:
-                due = datetime.date.fromisoformat(meta.get("review_after", ""))
-            except ValueError:
-                continue  # 키가 없거나, 날짜 문제는 check가 알린다
+            due = meta.get("review_after", "")
+            if not (DATE.match(due) and on_calendar(due)):
+                continue  # 키가 없거나, 날짜 문제는 check가 알린다. fromisoformat은 20261201 같은 모양도 읽는다
+            due = datetime.date.fromisoformat(due)
             if due <= today:
                 rel = nfc(path.relative_to(root).as_posix())
                 found.append(f"{rel}: 재확인 기한({due})이 지났습니다. 원본과 바깥 사정이 바뀌었는지 다시 확인하고 review_after를 새 날짜로 고치세요")
@@ -422,7 +435,8 @@ def weak_norms(root: Path) -> list[str]:
     """근거 사슬 끝의 원본(규범이 적은 원본과 근거 관찰 페이지의 원본)이 모두 약한 방식으로 읽은 것인 규범.
 
     규범은 팩토리의 지시에 들어가므로 초록만 읽은 숫자가 규범의 유일한 근거가 되면 사람이 다시 봐야 한다.
-    읽은 방식이 적히지 않은 원본이 하나라도 있으면 적지 않는다. 모르는 것을 약한 것으로 세지 않는다.
+    읽은 방식이 적히지 않은 원본이나, 근거 원본을 읽지 못한 관찰 페이지(머리말이 깨졌거나 sources가 없거나 파일이 없음)가
+    하나라도 있으면 적지 않는다. 모르는 것을 약한 것으로 세지 않는다.
     """
     ways, problems = read_reading(root)
     page_sources: dict[str, list[str]] = {}  # 관찰 페이지의 경로 -> 근거 원본
@@ -431,7 +445,8 @@ def weak_norms(root: Path) -> list[str]:
             meta, _ = read_page(path)
         except FrontmatterError:
             continue  # 목차이거나, 머리말 문제는 check가 알린다
-        page_sources[nfc(path.relative_to(root).as_posix())] = meta.get("sources", [])
+        if meta.get("sources"):
+            page_sources[nfc(path.relative_to(root).as_posix())] = meta["sources"]
     for path in sorted((root / "norms").glob("*.md")):
         try:
             meta, _ = read_page(path)
@@ -439,6 +454,8 @@ def weak_norms(root: Path) -> list[str]:
             continue
         if "superseded_by" in meta:
             continue  # 대체된 규범은 software-factory가 문맥에 넣지 않는다
+        if any(src.startswith("wiki/") and src not in page_sources for src in meta.get("sources", [])):
+            continue  # 근거 원본을 읽지 못한 관찰 페이지가 있으면 약한지 모른다
         ends: set[str] = set()
         for src in meta.get("sources", []):
             ends.update(page_sources.get(src, []) if src.startswith("wiki/") else [src])
@@ -572,9 +589,10 @@ def compression(root: Path) -> tuple[list[str], str]:
             meta, _ = read_page(path)
         except FrontmatterError:
             continue  # 목차이거나, 머리말 문제는 check가 알린다
-        present = [src for src in meta.get("sources", []) if (root / src).is_file()]
+        # 없는 근거는 check가 알린다. 0바이트 원본은 비율의 분모가 되지 못해 없는 근거처럼 뺀다.
+        present = [src for src in meta.get("sources", []) if (root / src).is_file() and (root / src).stat().st_size]
         if "superseded_by" in meta or not present:
-            continue  # 없는 근거는 check가 알린다
+            continue
         size = len(path.read_bytes())
         raw = sum(len((root / src).read_bytes()) for src in present)
         pages, page_bytes = pages + 1, page_bytes + size
@@ -625,15 +643,15 @@ def co_trigger(root: Path, max_bytes: int) -> list[str]:
         title = nfc(path.stem)
         if "superseded_by" in meta or len(title) < MIN_NORM_TITLE:
             continue  # software-factory가 문맥에 넣지 않는 규범
-        text = path.read_bytes().decode("utf-8").strip()
+        text = path.read_bytes().decode("utf-8").strip(GO_SPACE)
         sizes[title] = len(f"## {path.name}\n\n{text}\n\n".encode("utf-8"))
     found: list[str] = []
     for title in sorted(sizes):
-        inside = [other for other in sorted(sizes) if other != title and other.lower() in title.lower()]
+        inside = [other for other in sorted(sizes) if other != title and go_lower(other) in go_lower(title)]
         for other in inside:
             found.append(f"norms/{title}.md: 제목에 규범 「{other}」의 제목이 들어 있어 이 규범이 들어가는 일감에는 norms/{other}.md도 함께 들어갑니다")
         total = sizes[title] + sum(sizes[other] for other in inside)
-        if inside and total > max_bytes:
+        if inside and 0 < max_bytes < total:  # 팩토리는 MaxBytes가 0 이하이면 상한을 걸지 않는다
             together = ", ".join(f"norms/{other}.md" for other in inside)
             found.append(f"norms/{title}.md: 이 규범이 들어가는 일감에 함께 들어가는 규범({together})과 합이 {total}바이트입니다 (예산 {max_bytes}바이트). software-factory가 이름순으로 담다가 넘는 규범을 지시에서 뺍니다")
     return found
@@ -646,8 +664,8 @@ def norm_effect(root: Path, text: str, name: str) -> tuple[list[str], list[str]]
     표만 내고 해석하지 않는다. 한쪽이라도 MIN_EFFECT_RUNS건이 안 되면 판단 불가로 적는다.
     읽지 못한 행이 있으면 표 없이 그 행들을 돌려준다.
     """
-    lines = text.splitlines()
-    header = lines[0].split("\t") if lines else []
+    lines = text.removeprefix("\ufeff").splitlines()  # 표 도구가 붙이는 BOM
+    header = [cell.strip() for cell in lines[0].split("\t")] if lines else []
     missing = [column for column in EFFECT_COLUMNS if column not in header]
     if missing:
         return [], [f"{name}:1: 머리줄에 {', '.join(missing)} 열이 없습니다"]
@@ -666,13 +684,16 @@ def norm_effect(root: Path, text: str, name: str) -> tuple[list[str], list[str]]
             problems.append(f"{name}:{n}: dropped는 0이나 1이어야 합니다: {dropped!r}")
         elif not (attempts.isascii() and attempts.isdigit() and int(attempts) >= 1):
             problems.append(f"{name}:{n}: attempts는 1 이상의 정수여야 합니다: {attempts!r}")
+        elif outcome not in OUTCOMES:
+            problems.append(f"{name}:{n}: outcome은 {', '.join(OUTCOMES)} 가운데 하나여야 합니다: {outcome!r}")
         else:
             runs.setdefault(nfc(page), {"0": [], "1": []})[dropped].append((outcome == "published", int(attempts)))
     if problems:
         return [], problems
 
     def summary(results: list[tuple[bool, int]]) -> str:
-        published = round(100 * sum(ok for ok, _ in results) / len(results))
+        # 사사오입. round()는 12.5를 12로 내리는 은행가 반올림이다. 정수로 셈해 부동소수 오차를 피한다.
+        published = (200 * sum(ok for ok, _ in results) + len(results)) // (2 * len(results))
         return f"{len(results)}건 published {published}% 평균 시도 {sum(n for _, n in results) / len(results):.1f}"
 
     report: list[str] = []
@@ -843,22 +864,26 @@ def check(root: Path) -> list[str]:
 def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(description="위키 구조 검사")
     parser.add_argument("--root", type=Path, default=Path(__file__).resolve().parent.parent)
-    parser.add_argument("--add-raw", action="store_true", help="목록에 없는 원본을 등록한다")
-    parser.add_argument("--uncited", action="store_true", help="어느 페이지도 근거로 삼지 않은 원본이 있으면 적고 1로 끝난다")
-    parser.add_argument("--stale-norms", action="store_true", help="근거 관찰 페이지가 승인 뒤에 고쳐진 규범이 있으면 적고 1로 끝난다")
-    parser.add_argument("--collect-runs", type=Path, metavar="폴더", help="software-factory의 실행 기록 폴더에서 새 기록을 원본으로 들여온다")
-    parser.add_argument("--unused-norms", metavar="파일", help="한 줄에 하나씩 적은 쓰인 규범 파일 이름(-는 표준 입력)에 없는 규범이 있으면 적고 1로 끝난다")
+    # main은 점검 하나만 돌린다. 둘 이상을 주면 앞의 것만 돌고 나머지는 조용히 빠지므로 argparse가 오류로 끝낸다.
+    task = parser.add_mutually_exclusive_group()
+    task.add_argument("--add-raw", action="store_true", help="목록에 없는 원본을 등록한다")
+    task.add_argument("--uncited", action="store_true", help="어느 페이지도 근거로 삼지 않은 원본이 있으면 적고 1로 끝난다")
+    task.add_argument("--stale-norms", action="store_true", help="근거 관찰 페이지가 승인 뒤에 고쳐진 규범이 있으면 적고 1로 끝난다")
+    task.add_argument("--collect-runs", type=Path, metavar="폴더", help="software-factory의 실행 기록 폴더에서 새 기록을 원본으로 들여온다")
+    task.add_argument("--unused-norms", metavar="파일", help="한 줄에 하나씩 적은 쓰인 규범 파일 이름(-는 표준 입력)에 없는 규범이 있으면 적고 1로 끝난다")
     parser.add_argument("--since-days", type=int, default=90, metavar="일", help="--unused-norms에서 승인한 지 이 날수가 안 된 규범은 적지 않는다 (기본 90)")
-    parser.add_argument("--conflicts", action="store_true", help="관찰 페이지의 「어긋나는 것」 항목을 적고, 그런 페이지를 근거로 둔 규범이 있으면 1로 끝난다")
-    parser.add_argument("--candidates", action="store_true", help="관찰 페이지들의 비슷한 규범 후보를 묶어 적고, 서로 다른 원본에서 나온 묶음이 있으면 1로 끝난다")
-    parser.add_argument("--compression", action="store_true", help="근거 원본보다 큰 관찰 페이지가 있으면 적고 1로 끝난다. 끝에 위키 전체의 비율을 적는다")
-    parser.add_argument("--similar", action="store_true", help="본문이나 제목이 거의 같은 페이지 쌍이 있으면 적고 1로 끝난다")
-    parser.add_argument("--weak-norms", action="store_true", help=f"근거 원본이 모두 약한 방식으로 읽은 것({READING}에 적은 초록만, 검색 발췌, 2차)인 규범이 있으면 적고 1로 끝난다")
-    parser.add_argument("--overdue", action="store_true", help="재확인 기한(review_after)이 지난 페이지가 있으면 적고 1로 끝난다")
-    parser.add_argument("--norm-effect", metavar="파일", help="실행마다 문맥에 오른 페이지의 TSV(-는 표준 입력)로 규범이 들어간 실행과 빠진 실행의 결과를 나란히 적는다. 읽지 못한 행이 있으면 1")
-    parser.add_argument("--co-trigger", action="store_true", help="제목이 겹쳐 함께 지시에 들어가는 규범과 그 합이 --max-bytes를 넘는 묶음이 있으면 적고 1로 끝난다")
-    parser.add_argument("--max-bytes", type=int, default=8000, metavar="바이트", help="--co-trigger의 문맥 예산. software-factory의 memory.max_bytes (기본 8000)")
+    task.add_argument("--conflicts", action="store_true", help="관찰 페이지의 「어긋나는 것」 항목을 적고, 그런 페이지를 근거로 둔 규범이 있으면 1로 끝난다")
+    task.add_argument("--candidates", action="store_true", help="관찰 페이지들의 비슷한 규범 후보를 묶어 적고, 서로 다른 원본에서 나온 묶음이 있으면 1로 끝난다")
+    task.add_argument("--compression", action="store_true", help="근거 원본보다 큰 관찰 페이지가 있으면 적고 1로 끝난다. 끝에 위키 전체의 비율을 적는다")
+    task.add_argument("--similar", action="store_true", help="본문이나 제목이 거의 같은 페이지 쌍이 있으면 적고 1로 끝난다")
+    task.add_argument("--weak-norms", action="store_true", help=f"근거 원본이 모두 약한 방식으로 읽은 것({READING}에 적은 초록만, 검색 발췌, 2차)인 규범이 있으면 적고 1로 끝난다")
+    task.add_argument("--overdue", action="store_true", help="재확인 기한(review_after)이 지난 페이지가 있으면 적고 1로 끝난다")
+    task.add_argument("--norm-effect", metavar="파일", help="실행마다 문맥에 오른 페이지의 TSV(-는 표준 입력)로 규범이 들어간 실행과 빠진 실행의 결과를 나란히 적는다. 읽지 못한 행이 있으면 1")
+    task.add_argument("--co-trigger", action="store_true", help="제목이 겹쳐 함께 지시에 들어가는 규범과 그 합이 --max-bytes를 넘는 묶음이 있으면 적고 1로 끝난다")
+    parser.add_argument("--max-bytes", type=int, metavar="바이트", help="--co-trigger의 문맥 예산. software-factory의 memory.max_bytes (기본 8000)")
     args = parser.parse_args(argv)
+    if args.max_bytes is not None and not args.co_trigger:
+        parser.error("--max-bytes는 --co-trigger와 함께 줍니다")
     if args.unused_norms is not None:
         text = sys.stdin.read() if args.unused_norms == "-" else Path(args.unused_norms).read_text(encoding="utf-8")
         found = unused_norms(args.root, set(text.splitlines()), datetime.date.today(), args.since_days)
@@ -902,7 +927,7 @@ def main(argv: list[str]) -> int:
             print(line)
         return 1 if problems else 0
     if args.co_trigger:
-        found = co_trigger(args.root, args.max_bytes)
+        found = co_trigger(args.root, 8000 if args.max_bytes is None else args.max_bytes)
         for line in found:
             print(line)
         return 1 if found else 0
