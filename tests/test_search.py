@@ -98,6 +98,24 @@ class SearchTest(unittest.TestCase):
         self.assertEqual(missed, [])
         self.assertGreaterEqual(top1, len(pairs) * 2 // 3)
 
+    def test_eval_fails_below_floor_of_chosen_mode_only(self):
+        queries = str(ROOT / "tests" / "search-queries.tsv")
+        total = len(search.read_queries(Path(queries)))
+
+        def run(*extra):
+            out = io.StringIO()
+            with redirect_stdout(out):
+                code = search.main(["--eval", queries, *extra])
+            return code, out.getvalue()
+
+        self.assertEqual(run()[0], 0)
+        self.assertEqual(run("--min-top3", str(total))[0], 0)
+        code, text = run("--min-top1", str(total + 1))
+        self.assertEqual(code, 1)
+        self.assertIn(f"기준 {total + 1}개보다 적습니다", text)
+        # trigram은 두 글자 낱말을 못 찾아 전부 맞히지 못한다. 기준은 고른 방식에만 건다.
+        self.assertEqual(run("--mode", "trigram", "--min-top3", str(total))[0], 1)
+
 
 if __name__ == "__main__":
     unittest.main()

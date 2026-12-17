@@ -172,6 +172,8 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--limit", type=int, default=5)
     ap.add_argument("--json", action="store_true")
     ap.add_argument("--eval", metavar="파일", help="`질문<탭>페이지 제목` 파일로 방식마다 맞힌 수를 센다")
+    ap.add_argument("--min-top1", type=int, metavar="수", help="--eval에서 --mode 방식의 1위 수가 이보다 적으면 1로 끝난다")
+    ap.add_argument("--min-top3", type=int, metavar="수", help="--eval에서 --mode 방식의 3위 안 수가 이보다 적으면 1로 끝난다")
     args = ap.parse_args(argv)
     root = Path(args.root)
     docs = documents(root, args.raw, args.all)
@@ -182,12 +184,19 @@ def main(argv: list[str] | None = None) -> int:
             print(e, file=sys.stderr)
             return 2
         print("방식\t1위\t3위 안\t질문 수")
+        below = []
         for mode in MODES:
             top1, top3, missed = evaluate(docs, pairs, mode)
             print(f"{mode}\t{top1}\t{top3}\t{len(pairs)}")
             for question in missed:
                 print(f"  못 찾음: {question}")
-        return 0
+            if mode == args.mode:
+                for name, got, floor in (("1위", top1, args.min_top1), ("3위 안", top3, args.min_top3)):
+                    if floor is not None and got < floor:
+                        below.append(f"{mode}의 {name} {got}개가 기준 {floor}개보다 적습니다")
+        for line in below:
+            print(line)
+        return 1 if below else 0
     question = " ".join(args.question)
     if not question.strip():
         ap.error("질문이 없습니다")

@@ -193,6 +193,7 @@ python3 tools/search.py --raw 사용량 한도                    # 원본도 �
 python3 tools/search.py --all --json 격리                    # 대체된 페이지도, JSON으로
 python3 tools/search.py --mode stem 규범                     # 방식을 바꿔서
 python3 tools/search.py --eval tests/search-queries.tsv      # 방식마다 맞힌 수
+python3 tools/search.py --eval tests/search-queries.tsv --min-top1 22 --min-top3 30   # 기본 방식이 기준 아래면 1로 끝난다
 ```
 
 ### 동작
@@ -242,6 +243,9 @@ python3 tools/search.py --eval tests/search-queries.tsv      # 방식마다 맞�
 - 질문 묶음은 테스트이기도 함
 - 기본 방식에서 답이 3위 밖으로 밀리면 `tests/test_search.py`가 실패함
 - 실제로 던진 질문을 `질문<탭>페이지 제목`으로 더함
+- `--min-top1`, `--min-top3`을 주면 `--mode` 방식의 수가 그보다 적을 때 1로 끝남
+  - `.factory.yaml`의 점검 「검색 품질」이 이것을 씀. `factory scout`가 실패를 일감으로 만듦
+  - 그 일감은 `wiki/`만 고칠 수 있음. 도구와 질문 묶음은 보호 경로라 사람이 고침
 
 ## software-factory와 잇기
 
