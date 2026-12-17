@@ -373,6 +373,38 @@ python3 tools/lint.py --norm-effect effect.tsv
   - 실제로 팩토리를 돌린 저널로는 돌려 보지 못함
   - 이 위키의 `norms/`가 비어 있어 아직 운영 기록에 규범이 오른 적이 없음
 
+### 규범 하나를 빼고 재생으로 재기
+
+- `--norm-effect`는 이미 돈 실행을 견주는 관찰임
+  - 규범이 빠진 실행과 들어간 실행은 일감이 달라서 규범 때문인지 일감 때문인지 가르지 못함
+- software-factory의 `factory replay`는 같은 일감을 두 설정으로 다시 돌림
+  - 규범 하나만 다른 두 폴더를 `memory.dir`로 주면 그 규범의 효과만 남음
+  - `replay`는 `memory.dir` 바로 아래의 `.md`만 복사해 씀. 원래 폴더의 실행 기록은 건드리지 않음
+
+순서
+1. 규범 폴더를 둘로 복사하고 한쪽에서 잴 규범 하나를 지움
+2. 팩토리 설정을 둘로 복사해 `memory.dir`만 각 폴더로 바꿈
+3. 그 규범이 발동할 일감으로 사례를 고름
+   - 후보는 ontology의 `q replay-cases`(병합된 실행)와 `q used-pages`(규범이 들어간 실행)에서 찾음
+4. 두 설정으로 `replay run`을 돌리고 `replay compare`로 견줌
+
+```sh
+cp -R norms /tmp/norms-with && cp -R norms /tmp/norms-without
+rm "/tmp/norms-without/잴 규범.md"
+factory -c with/factory.yaml replay run -label with -cases ../cases -n 5
+factory -c without/factory.yaml replay run -label without -cases ../cases -n 5
+factory replay compare -a with -b without results.csv
+```
+
+- 읽는 법
+  - 3으로 끝나면 규범을 뺀 쪽이 유의하게 나쁨. 그 규범이 효과가 있다는 뜻임
+  - 0으로 끝나고 「차이를 말할 수 없습니다」면 이 횟수로는 가르지 못함. 효과가 없다는 뜻은 아님
+- 횟수
+  - 사례 하나에 3번씩이면 3/3 대 0/3도 p = 0.1이라 유의하지 않음
+  - 4/4 대 0/4가 p = 0.029임. 사례와 반복을 합쳐 한쪽 8번 이상을 권함
+- 사용량은 사례 수 × 반복 수 × 2만큼 듦
+- 효과가 보이지 않는 규범을 내릴지는 사람이 정함. 이 절차는 근거만 냄
+
 ### 이 저장소를 대상으로 쓸 때
 
 - 이 저장소도 software-factory의 대상이 될 수 있음(`.factory.yaml`)
