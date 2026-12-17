@@ -25,6 +25,8 @@ python3 tools/lint.py --orphans             # 목차 말고 들어오는 링크�
 python3 tools/lint.py --cold [일]            # 오래 고치지 않고 아무도 쓰지 않는 관찰 페이지 (기본 180일)
 python3 tools/lint.py --newer-sources       # 관찰 페이지보다 나중에 들어와 그 제목을 언급하는 원본
 python3 tools/lint.py --superseded          # 대체된 페이지와 대신하는 페이지, 옛 페이지를 가리키지 않는 대신하는 페이지
+python3 tools/lint.py --uncited             # 어느 페이지도 근거로 삼지 않은 원본
+python3 tools/lint.py --collect-runs <폴더>  # 팩토리 실행 기록을 원본으로 들여옴
 python3 -m unittest discover -s tests    # 검사기 테스트
 ```
 
@@ -168,6 +170,7 @@ python3 -c "import os,glob,unicodedata as u; [os.rename(p, u.normalize('NFC', p)
   - 방식이 적히지 않은 원본이나 근거 원본을 읽지 못한 관찰 페이지가 하나라도 있으면 그 규범은 적지 않음
 - 지금 조사 원본 대부분이 요약 도구를 거쳤으므로 `요약 경유`는 약한 방식에 넣지 않음
 - 표는 보호 경로라서 에이전트가 고치면 멈춤
+- 파일이 없으면 빈 표로 봄. 그때 `--weak-norms`는 아무 규범도 적지 않고 0으로 끝남
 
 ### 원본 등록
 
@@ -215,8 +218,8 @@ python3 tools/search.py --eval tests/search-queries.tsv --min-top1 22 --min-top3
 | 방식 | 무엇을 하나 | 1위 | 3위 안 |
 |---|---|---|---|
 | `word` | 띄어쓰기로 자른 낱말 그대로 | 24 | 30 |
-| `stem` | 낱말로 시작하는 말과, 끝의 한두 글자를 뗀 앞부분으로 시작하는 말도 찾는다 | 25 | 30 |
-| `bigram` (기본) | 한글 낱말을 두 글자씩 겹쳐 잘라 함께 색인한다 | 24 | 30 |
+| `stem` | 낱말로 시작하는 말과, 끝의 한두 글자를 뗀 앞부분으로 시작하는 말도 찾음 | 25 | 30 |
+| `bigram` (기본) | 한글 낱말을 두 글자씩 겹쳐 잘라 함께 색인함 | 23 | 30 |
 | `trigram` | SQLite의 세 글자 색인 | 18 | 25 |
 
 ### 측정 결과
@@ -225,7 +228,8 @@ python3 tools/search.py --eval tests/search-queries.tsv --min-top1 22 --min-top3
   - 방식을 재기 전에 적음
   - 한 사람이 페이지를 보고 지은 것
   - 실제로 던진 질문이 아님
-  - 관찰 18쪽과 규범 1쪽에서 2026-12-17에 쟀음
+  - 관찰 19쪽과 규범 1쪽에서 2026-12-18에 쟀음
+  - 2026-12-17(관찰 18쪽)에는 `bigram`의 1위가 24였음. 관찰 페이지가 하나 늘며 1위 하나가 3위 안으로 내려감
 - `trigram`은 세 글자보다 짧은 낱말을 찾지 못해 뚜렷이 나쁨
   - 나머지 셋은 이 크기에서 갈리지 않음
 - `bigram`을 기본으로 둔 것은 수치가 아니라 테스트로 확인한 차이 때문임
