@@ -1,5 +1,6 @@
 import io
 import sys
+import datetime
 import tempfile
 import unicodedata
 import unittest
@@ -59,6 +60,70 @@ class LintTest(unittest.TestCase):
         (runs / "T-2.md").write_text("### 첫 실행\n\n- 일감: T-2\n\n### 둘째 실행\n", encoding="utf-8")
         self.assertEqual(lint.collect_runs(self.root, runs, "2026-12-10"), ["raw/2026-12-10-실행-T-2.md"])
         self.assertEqual((self.root / "raw" / "2026-12-10-실행-T-2.md").read_text(encoding="utf-8"), "### 첫 실행\n\n- 일감: T-2\n\n### 둘째 실행\n")
+
+    def run_record(self, head, *issues, note="시도 1 리뷰 지적:"):
+        return f"### {head}\n\n- 일감: 1 제목\n\n{note}\n" + "".join(f"  - {i}\n" for i in issues) + "\n"
+
+    def test_repeated_findings_counts_distinct_runs(self):
+        runs = self.root / "norms" / "runs"
+        runs.mkdir()
+        # 한 실행 안에서 두 번 나온 지문은 한 번으로 센다
+        (runs / "sf--1.md").write_text(
+            self.run_record("2026-12-01 10:00 escalated", "[arg-boundary-lost] internal/a_test.go:22에서 인자 경계가 사라진다",
+                            "[arg-boundary-lost] 또 같은 원인")
+            + self.run_record("2026-12-01 11:00 published", "[only-once] 한 번만 나온 지적"),
+            encoding="utf-8")
+        lint.collect_runs(self.root, runs, "2026-12-01")
+        self.assertEqual(lint.repeated_findings(self.root), [])
+        # 다른 실행에서 다시 나오면 후보가 된다. 사람의 수정 요청 메모의 [x]는 지문이 아니다
+        (runs / "wk--2.md").write_text(
+            self.run_record("2026-12-02 09:00 published", "[arg-boundary-lost] cmd/b.go에서 인자를 합친다")
+            + self.run_record("2026-12-02 10:00 published", "[x] 체크 상자", note="사람의 수정 요청:")
+            + self.run_record("2026-12-02 11:00 published", "[x] 체크 상자"),
+            encoding="utf-8")
+        lint.collect_runs(self.root, runs, "2026-12-02")
+        found = lint.repeated_findings(self.root)
+        self.assertEqual(found[0], "지문 arg-boundary-lost: 다른 실행 2개에서 나온 리뷰 지적인데 다룬 페이지가 없습니다")
+        self.assertEqual(found[1], "  원본: raw/2026-12-01-실행-sf--1.md, raw/2026-12-02-실행-wk--2.md")
+        self.assertEqual(found[2], "  경로: cmd/b.go, internal/a_test.go")
+        self.assertTrue(found[3].startswith("  예: internal/a_test.go:22"))
+        self.assertEqual(len(found), 4)
+        self.assertEqual(lint.main(["--root", str(self.root), "--repeated-findings"]), 1)
+        # 어느 페이지가 지문을 적으면 다룬 것이다
+        self.write("wiki/가.md", PAGE.format(title="가", sources="raw/2026-12-08-a.md", body="지문 `arg-boundary-lost`를 다룸"))
+        self.assertEqual(lint.repeated_findings(self.root), [])
+        self.assertEqual(lint.main(["--root", str(self.root), "--repeated-findings"]), 0)
+
+    def test_retire_candidates_gathers_reasons_per_norm(self):
+        self.write("norms/규칙.md", NORM.format(title="규칙", sources="wiki/가.md", body="지문 arg-boundary-lost를 막는다"))
+        self.write("norms/다른.md", NORM.format(title="다른", sources="wiki/가.md", body="지문 arg-boundary-lost-more는 다른 지문"))
+        self.write("wiki/index.md", "# 목차\n- [[가]]\n- [[규칙]]\n- [[다른]]\n")
+        self.assertEqual(lint.retire_candidates(self.root, None, datetime.date(2026, 12, 20), 90), [])
+        self.assertEqual(lint.main(["--root", str(self.root), "--retire-candidates"]), 0)
+        runs = self.root / "norms" / "runs"
+        runs.mkdir()
+        # 승인한 날(2026-12-08)과 그 전의 실행은 세지 않는다. 뒤의 실행만 센다
+        (runs / "sf--1.md").write_text(
+            self.run_record("2026-12-08 10:00 escalated", "[arg-boundary-lost] 승인한 날")
+            + self.run_record("2026-12-10 10:00 escalated", "[arg-boundary-lost] 다시 나옴")
+            + self.run_record("2026-12-11 10:00 published", "[arg-boundary-lost] 또 나옴"),
+            encoding="utf-8")
+        lint.collect_runs(self.root, runs, "2026-12-11")
+        self.write("raw-reading.txt", "raw/2026-12-08-a.md -> 초록만\n")
+        found = lint.retire_candidates(self.root, {"다른.md"}, datetime.date(2026, 12, 20), 5)
+        self.assertEqual(found[:4], [
+            "norms/규칙.md: 폐기 후보",
+            "  - 근거 원본이 모두 약한 방식으로 읽은 것입니다 (raw/2026-12-08-a.md 초록만). 원문을 읽은 원본을 근거에 더하거나 규범을 다시 보세요",
+            "  - 지난 5일의 사용 기록에 없습니다 (승인 2026-12-08). 제목을 일감 글에 나올 낱말로 바꾸거나 superseded_by로 대체 표시를 하세요",
+            "  - 승인(2026-12-08) 뒤에도 본문의 지문 arg-boundary-lost의 리뷰 지적이 실행 2개에서 다시 나왔습니다",
+        ])
+        # 지문이 더 긴 지문의 일부로만 들어 있는 규범은 그 지문을 적은 것이 아니다
+        # (다른.md는 쓰였고 근거가 약한 것만 이유로 남는다)
+        self.assertEqual(found[4], "norms/다른.md: 폐기 후보")
+        self.assertEqual(len(found), 7)
+        self.assertTrue(found[5].startswith("  - 근거 원본이 모두 약한"))
+        self.assertTrue(found[-1].startswith("효과는 factory replay로"))
+        self.assertEqual(lint.main(["--root", str(self.root), "--retire-candidates"]), 1)
 
     def test_clean_wiki_passes(self):
         self.assertEqual(self.problems(), [])

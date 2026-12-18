@@ -382,6 +382,116 @@ def new_records(root: Path, src: Path) -> list[tuple[int, str]]:
     return new
 
 
+# software-factory가 실행 기록에 남기는 리뷰 지적 메모. 머리 줄 아래 지적마다 두 칸 들여 `- [지문] 지적`으로 적는다
+# (software-factory의 pipeline.keyedIssues). 바꾸면 그쪽도 고친다.
+REVIEW_NOTE = re.compile(r"^시도 [0-9]+ 리뷰 지적:$")
+KEYED_ISSUE = re.compile(r"^  - \[([a-z0-9]+(?:-[a-z0-9]+)*)\] (.*)$")
+# 지적 글에서 고친 곳으로 보이는 경로. 후보의 적용 범위로 적는다.
+ISSUE_PATH = re.compile(r"(?<![\w/.-])((?:[\w.-]+/)*[\w.-]+\.[A-Za-z]{1,5})(?::\d+)?")
+
+
+RUN_HEAD_DATE = re.compile(r"^### (\d{4}-\d{2}-\d{2})\b")
+
+
+def finding_runs(root: Path) -> tuple[dict[str, dict[tuple[str, str], tuple[str, str]]], dict[str, list[str]]]:
+    """실행 기록 원본의 리뷰 지적 지문. 지문 -> (기록 파일, 실행 머리 줄) -> (원본 이름, 실행 날짜)와 지문 -> 지적 글.
+
+    실행 하나는 기록 파일과 머리 줄로 가린다. 같은 실행에서 여러 번 나온 지문은 한 번으로 센다.
+    """
+    run_raw = re.compile(rf"raw/\d{{4}}-\d{{2}}-\d{{2}}{RUN_RAW}(.+?)(-\d+)?\.md")
+    runs: dict[str, dict[tuple[str, str], tuple[str, str]]] = {}
+    issues: dict[str, list[str]] = {}
+    for name in raw_files(root):
+        m = run_raw.fullmatch(name)
+        if not m or not (root / name).is_file():
+            continue
+        for record in RECORD.split((root / name).read_text(encoding="utf-8")):
+            head = record.split("\n", 1)[0].strip()
+            date = RUN_HEAD_DATE.match(head)
+            in_review = False
+            for line in record.splitlines():
+                if REVIEW_NOTE.match(line):
+                    in_review = True
+                    continue
+                if not line.startswith("  "):
+                    in_review = False
+                    continue
+                k = KEYED_ISSUE.match(line) if in_review else None
+                if k:
+                    runs.setdefault(k.group(1), {}).setdefault((m.group(1), head), (name, date.group(1) if date else ""))
+                    issues.setdefault(k.group(1), []).append(k.group(2))
+    return runs, issues
+
+
+def retire_candidates(root: Path, used: set[str] | None, today: datetime.date, days: int) -> list[str]:
+    """지우거나 고칠지 사람이 다시 볼 규범. 이유가 하나라도 있는 규범을 이유와 함께 적는다.
+
+    - 근거가 모두 약한 방식으로 읽은 원본이다(weak_norms)
+    - used를 주면, 승인한 지 days일이 지났는데 쓰인 적이 없다(unused_norms)
+    - 규범 본문에 적은 리뷰 지적 지문이 승인한 날 뒤의 실행에서 다시 나왔다. 규범이 막으려던 지적이 계속 나오는 것이다
+    효과를 확정하는 것은 이 점검이 아니라 factory replay로 규범을 뺀 쪽과 견준 결과다. 지우는 것은 사람이다.
+    """
+    reasons: dict[str, list[str]] = {}
+
+    def add(line: str) -> None:
+        rel, _, why = line.partition(": ")
+        reasons.setdefault(rel, []).append(why)
+
+    for line in weak_norms(root):
+        add(line)
+    if used is not None:
+        for line in unused_norms(root, used, today, days):
+            add(line)
+    runs, _ = finding_runs(root)
+    for path in sorted((root / "norms").glob("*.md")):
+        try:
+            meta, body = read_page(path)
+            approved = meta.get("approved_on", "")
+            datetime.date.fromisoformat(approved)
+        except (FrontmatterError, ValueError):
+            continue  # 머리말과 승인 날짜 문제는 check가 알린다
+        if "superseded_by" in meta:
+            continue
+        rel = nfc(path.relative_to(root).as_posix())
+        for key in sorted(runs):
+            if not re.search(rf"(?<![a-z0-9-]){re.escape(key)}(?![a-z0-9-])", body):
+                continue
+            after = [d for _, d in runs[key].values() if d > approved]
+            if after:
+                add(f"{rel}: 승인({approved}) 뒤에도 본문의 지문 {key}의 리뷰 지적이 실행 {len(after)}개에서 다시 나왔습니다")
+    found: list[str] = []
+    for rel in sorted(reasons):
+        found.append(f"{rel}: 폐기 후보")
+        found += [f"  - {why}" for why in reasons[rel]]
+    if found:
+        found.append("효과는 factory replay로 이 규범을 뺀 쪽과 견줘 확정합니다. 지우거나 고치는 것은 사람이 합니다")
+    return found
+
+
+def repeated_findings(root: Path, least: int = 2) -> list[str]:
+    """실행 기록 원본에서 같은 리뷰 지적 지문이 다른 실행 least개 이상에 나왔는데 어느 페이지도 그 지문을 적지 않은 것.
+
+    규범 승격 기준(다른 실행에서 두 번)을 기계로 센다. 후보만 적고 페이지는 쓰지 않는다.
+    페이지 본문이나 머리말에 지문을 그대로 적으면 다룬 것으로 보고 다시 적지 않는다.
+    """
+    runs, issues = finding_runs(root)
+    written = "\n".join(
+        path.read_text(encoding="utf-8") for d in PAGE_DIRS for path in page_files(root, d)
+    )
+    found = []
+    for key in sorted(runs):
+        if len(runs[key]) < least or key in written:
+            continue
+        sources = sorted({name for name, _ in runs[key].values()})
+        paths = sorted({p for text in issues[key] for p in ISSUE_PATH.findall(text)})
+        found.append(f"지문 {key}: 다른 실행 {len(runs[key])}개에서 나온 리뷰 지적인데 다룬 페이지가 없습니다")
+        found.append(f"  원본: {', '.join(sources)}")
+        if paths:
+            found.append(f"  경로: {', '.join(paths)}")
+        found.append(f"  예: {issues[key][0][:300]}")
+    return found
+
+
 def run_leaks(root: Path, runs: Path) -> list[str]:
     """아직 들여오지 않은 기록 가운데 비밀값으로 보이는 글자가 있는 줄. 줄 번호는 기록 파일 안의 줄이다."""
     return [
@@ -1106,8 +1216,10 @@ def main(argv: list[str]) -> int:
     task.add_argument("--uncited", action="store_true", help="어느 페이지도 근거로 삼지 않은 원본이 있으면 적고 1로 끝난다")
     task.add_argument("--stale-norms", action="store_true", help="근거 관찰 페이지가 승인 뒤에 고쳐진 규범이 있으면 적고 1로 끝난다")
     task.add_argument("--collect-runs", type=Path, metavar="폴더", help="software-factory의 실행 기록 폴더에서 새 기록을 원본으로 들여온다")
+    task.add_argument("--repeated-findings", action="store_true", help="실행 기록 원본에서 다른 실행 둘 이상에 나온 리뷰 지적 지문 중 어느 페이지도 다루지 않은 것이 있으면 적고 1로 끝난다")
+    task.add_argument("--retire-candidates", nargs="?", const="", metavar="파일", help="약한 근거, 승인 뒤에도 다시 나온 리뷰 지적 지문, (쓰인 규범 파일 이름 목록을 주면) 쓰이지 않음을 묶어 폐기 후보 규범을 적고, 있으면 1로 끝난다")
     task.add_argument("--unused-norms", metavar="파일", help="한 줄에 하나씩 적은 쓰인 규범 파일 이름(-는 표준 입력)에 없는 규범이 있으면 적고 1로 끝난다")
-    parser.add_argument("--since-days", type=int, default=90, metavar="일", help="--unused-norms에서 승인한 지 이 날수가 안 된 규범은 적지 않는다 (기본 90)")
+    parser.add_argument("--since-days", type=int, default=90, metavar="일", help="--unused-norms와 --retire-candidates에서 승인한 지 이 날수가 안 된 규범은 적지 않는다 (기본 90)")
     task.add_argument("--conflicts", action="store_true", help="관찰 페이지의 「어긋나는 것」 항목을 적고, 그런 페이지를 근거로 둔 규범이 있으면 1로 끝난다")
     task.add_argument("--candidates", action="store_true", help="관찰 페이지들의 비슷한 규범 후보를 묶어 적고, 서로 다른 원본에서 나온 묶음이 있으면 1로 끝난다")
     task.add_argument("--compression", action="store_true", help="근거 원본보다 큰 관찰 페이지가 있으면 적고 1로 끝난다. 끝에 위키 전체의 비율을 적는다")
@@ -1130,6 +1242,20 @@ def main(argv: list[str]) -> int:
         for line in found:
             print(line)
         return 1 if found else 0
+    if args.retire_candidates is not None:
+        used = None
+        if args.retire_candidates:
+            text = sys.stdin.read() if args.retire_candidates == "-" else Path(args.retire_candidates).read_text(encoding="utf-8")
+            used = set(text.splitlines())
+        found = retire_candidates(args.root, used, datetime.date.today(), args.since_days)
+        for line in found:
+            print(line)
+        return 1 if found else 0
+    if args.repeated_findings:
+        found = repeated_findings(args.root)
+        for line in found:
+            print(line)
+        return 1 if any(line.startswith("지문 ") for line in found) else 0
     if args.conflicts:
         pages, norms = conflicts(args.root)
         for line in pages + norms:

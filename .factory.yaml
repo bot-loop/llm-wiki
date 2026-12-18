@@ -12,6 +12,16 @@ checks:
     run: python3 tools/lint.py --newer-sources
   - name: 어긋남을 근거로 둔 규범
     run: python3 tools/lint.py --conflicts
+  # 같은 리뷰 지적 지문이 다른 실행 둘 이상에 나오면 관찰 페이지 일감이 생긴다. 규범으로 올리는 것은 사람이다.
+  - name: 되풀이된 리뷰 지적
+    run: python3 tools/lint.py --repeated-findings
+    done:
+      - 점검 출력의 원본을 근거로 그 지적이 되풀이된 사정을 관찰 페이지에 적는다. 본문에 지문을 그대로 적고 `## 규범 후보` 절에 적용 범위(저장소, 경로)와 이유를 둔다
+      - 원본에 없는 원인이나 해법은 더하지 않는다
+    scope: ["wiki/"]
+  # norms/는 보호 경로라 이 일감은 사람이 푼다(낡은 규범 점검과 같다).
+  - name: 폐기 후보 규범
+    run: python3 tools/lint.py --retire-candidates
   # 페이지가 늘거나 바뀌어 검색이 밀리면 걸린다. tools/와 tests/는 보호 경로라 도구는 사람이 고친다.
   - name: 검색 품질
     run: python3 tools/search.py --eval tests/search-queries.tsv --min-top1 22 --min-top3 30

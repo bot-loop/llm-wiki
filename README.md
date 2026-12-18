@@ -265,7 +265,11 @@ python3 tools/search.py --eval tests/search-queries.tsv --min-top1 22 --min-top3
 
 - software-factory가 남기는 실행 기록은 `norms/runs/`에 쌓이고 git에는 넣지 않음
 - 순서
-  1. 사람이 `python3 tools/lint.py --collect-runs norms/runs`로 새 기록을 `raw/`에 들여와 등록하고 커밋함
+  1. `sh tools/collect-runs.sh norms/runs`가 새 기록을 `raw/`에 들여와 등록하고 검토 요청(PR)을 올림. 병합은 사람이 함
+     - 운영 복제본(팩토리가 규범을 읽는 곳)의 브랜치는 바꾸지 않음. `origin/main`에서 임시 작업 트리를 만들어 거기서 들이고 올림
+     - `runs/`로 시작하는 들이기 PR이 열려 있으면 아무것도 하지 않음. 병합 전에 다시 들이면 같은 기록이 두 번 원본이 되기 때문
+     - 주기 작업으로 돌림. 예: `0 6 * * * sh ~/factory-projects/wiki/tools/collect-runs.sh ~/factory-projects/wiki/norms/runs >> ~/factory-projects/collect-runs.log 2>&1`
+     - 손으로 할 때는 `python3 tools/lint.py --collect-runs norms/runs`로 들인 뒤 커밋함
      - 기록 파일은 실행마다 뒤에 덧붙음
      - 앞서 들여온 기록(`### `로 시작하는 단위)은 빼고 덧붙은 기록만 새 원본이 됨
      - 등록하기 전에 토큰 접두사, 개인 키 머리, `password=` 꼴 같은 비밀값으로 보이는 글자를 찾으면 그 기록 파일은 들여오지 않고 파일과 줄 번호, 패턴 종류만 적고 1로 끝남(`--add-raw`도 같음)
@@ -275,6 +279,17 @@ python3 tools/search.py --eval tests/search-queries.tsv --min-top1 22 --min-top3
      - 어느 페이지도 근거로 삼지 않은 원본이 있으면 `draft` 일감이 생김
   3. 사람이 그 일감을 `ready`로 올리면 에이전트가 관찰 페이지를 쓰고 검토 요청을 올림
      - 병합은 사람이 함
+
+### 되풀이된 리뷰 지적 (`--repeated-findings`)
+
+- software-factory의 리뷰어는 고칠 점마다 근본 원인 지문(영어 소문자·하이픈, 줄 번호와 심각도 없음)을 붙이고, 실행 기록의 `시도 N 리뷰 지적:` 메모에 `- [지문] 지적`으로 남김
+- 이 점검은 실행 기록 원본에서 같은 지문이 서로 다른 실행 둘 이상에 나왔는데 어느 페이지도 그 지문을 적지 않은 것을 찾음
+  - 규범으로 올리는 기준(서로 다른 실행에서 두 번)을 사람이 세지 않게 함
+  - 한 실행 안에서 여러 번 나온 지문은 한 번으로 셈. 사람의 수정 요청 메모는 보지 않음
+  - 출력: 지문, 근거 원본, 지적에 나온 경로(적용 범위 후보), 지적 하나의 예
+- `factory scout`가 찾으면 `draft` 일감을 만듦. 에이전트는 관찰 페이지에 지문을 그대로 적고 `## 규범 후보`에 적용 범위와 이유를 둠
+  - 지문을 적은 페이지가 생기면 그 지문은 다시 나오지 않음
+  - `norms/`로 올리는 것은 사람이 함
 
 ### 낡은 규범 점검 (`--stale-norms`)
 
@@ -286,6 +301,15 @@ python3 tools/search.py --eval tests/search-queries.tsv --min-top1 22 --min-top3
 - `norms/`는 보호 경로라서 `ready`로 올려도 에이전트는 풀지 못하고 멈춤
 - 구조 검사에는 넣지 않음
   - 넣으면 에이전트가 관찰 페이지를 고칠 때마다 검증이 실패함
+
+### 폐기 후보 규범 (`--retire-candidates`)
+
+- 규범마다 아래 이유를 모아 하나라도 있으면 「폐기 후보」로 적음
+  - 근거가 모두 약한 방식으로 읽은 원본임(`--weak-norms`와 같음)
+  - 본문에 적은 리뷰 지적 지문이 승인한 날 뒤의 실행 기록에서 다시 나옴. 규범이 막으려던 지적이 계속 나온다는 뜻
+  - 쓰인 규범 파일 이름 목록을 주면(`--retire-candidates 파일`, `-`는 표준 입력) 승인한 지 `--since-days`일이 지나도 안 쓰임(`--unused-norms`와 같음)
+- 효과를 확정하는 것은 이 점검이 아님. `factory replay`로 규범을 뺀 쪽과 견줘 정함
+- `factory scout`가 `draft` 일감을 만듦. `norms/`는 보호 경로라 사람이 지우거나 고침
 
 ### 재확인 기한 점검 (`--overdue`)
 
