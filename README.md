@@ -217,10 +217,10 @@ python3 tools/search.py --eval tests/search-queries.tsv --min-top1 22 --min-top3
 
 | 방식 | 무엇을 하나 | 1위 | 3위 안 |
 |---|---|---|---|
-| `word` | 띄어쓰기로 자른 낱말 그대로 | 24 | 30 |
+| `word` | 띄어쓰기로 자른 낱말 그대로 | 24 | 29 |
 | `stem` | 낱말로 시작하는 말과, 끝의 한두 글자를 뗀 앞부분으로 시작하는 말도 찾음 | 25 | 30 |
 | `bigram` (기본) | 한글 낱말을 두 글자씩 겹쳐 잘라 함께 색인함 | 23 | 30 |
-| `trigram` | SQLite의 세 글자 색인 | 18 | 25 |
+| `trigram` | SQLite의 세 글자 색인 | 17 | 24 |
 
 ### 측정 결과
 
@@ -228,7 +228,8 @@ python3 tools/search.py --eval tests/search-queries.tsv --min-top1 22 --min-top3
   - 방식을 재기 전에 적음
   - 한 사람이 페이지를 보고 지은 것
   - 실제로 던진 질문이 아님
-  - 관찰 19쪽과 규범 1쪽에서 2026-12-18에 쟀음
+  - 2026-12-18에 「위키 검사 후보 3차 조사」 페이지가 더해진 뒤(관찰 20쪽, 규범 1쪽) 다시 쟀음
+  - 그 페이지가 더해지기 전(관찰 19쪽)에는 `word` 3위 안 30, `trigram` 18과 25였음
   - 2026-12-17(관찰 18쪽)에는 `bigram`의 1위가 24였음. 관찰 페이지가 하나 늘며 1위 하나가 3위 안으로 내려감
 - `trigram`은 세 글자보다 짧은 낱말을 찾지 못해 뚜렷이 나쁨
   - 나머지 셋은 이 크기에서 갈리지 않음
@@ -389,7 +390,8 @@ python3 tools/lint.py --norm-effect effect.tsv
 1. 규범 폴더를 둘로 복사하고 한쪽에서 잴 규범 하나를 지움
 2. 팩토리 설정을 둘로 복사해 `memory.dir`만 각 폴더로 바꿈
 3. 그 규범이 발동할 일감으로 사례를 고름
-   - 후보는 ontology의 `q replay-cases`(병합된 실행)와 `q used-pages`(규범이 들어간 실행)에서 찾음
+   - 후보는 ontology의 `q replay-cases`(병합된 실행)에서 찾음
+   - 그 규범이 들어간 실행은 `list context page=<규범 파일> dropped=0`으로 찾음. `q used-pages`는 페이지별 실행 수만 셈
 4. 두 설정으로 `replay run`을 돌리고 `replay compare`로 견줌
 
 ```sh
