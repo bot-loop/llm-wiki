@@ -74,6 +74,7 @@ class CollectRunsTest(unittest.TestCase):
         self.assertEqual(git(self.ops, "branch", "--show-current").strip(), "main")
         self.assertEqual(git(self.ops, "status", "--porcelain", "--", "raw"), "")
         self.assertEqual(len(git(self.ops, "worktree", "list").splitlines()), 1)
+        self.assertEqual(git(self.ops, "branch", "--list", "runs/*"), "")
 
     def test_waits_while_a_collect_pr_is_open(self):
         (self.runs / "sf--1.md").write_text("### 2026-12-18 09:00 published\n", encoding="utf-8")

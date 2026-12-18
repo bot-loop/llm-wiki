@@ -21,12 +21,11 @@ fi
 
 branch="runs/$(date +%Y%m%d-%H%M%S)"
 work=$(mktemp -d)
-pushed=no
-# 작업 트리를 먼저 지워야 브랜치를 지울 수 있다. 올린 브랜치는 검토 요청에 쓰이므로 남긴다
+# 작업 트리를 먼저 지워야 브랜치를 지울 수 있다. 올린 브랜치는 origin에 있으므로 로컬 브랜치는 늘 지운다
 cleanup() {
   git -C "$here" worktree remove --force "$work" 2>/dev/null || rm -rf "$work"
   git -C "$here" worktree prune
-  [ "$pushed" = yes ] || git -C "$here" branch -q -D "$branch" 2>/dev/null || true
+  git -C "$here" branch -q -D "$branch" 2>/dev/null || true
 }
 trap cleanup EXIT
 
@@ -47,8 +46,7 @@ fi
 count=$(printf '%s\n' "$new" | wc -l | tr -d ' ')
 git -C "$work" add -- raw
 git -C "$work" commit -q -m "실행 기록 원본 ${count}개를 들임"
-git -C "$work" push -q -u origin "$branch"
-pushed=yes
+git -C "$work" push -q origin "$branch"
 body=$(printf '%s\n' \
   "software-factory의 실행 기록 중 새 기록을 원본으로 들였습니다 (\`tools/collect-runs.sh\`)." \
   "" \
