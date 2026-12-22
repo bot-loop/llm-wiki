@@ -185,7 +185,7 @@ python3 -c "import os,glob,unicodedata as u; [os.rename(p, u.normalize('NFC', p)
 
 ### CI
 
-- GitHub Actions(`.github/workflows/ci.yml`)가 구조 검사와 검사기 테스트를 돌림
+- GitHub Actions(`.github/workflows/ci.yml`)가 구조 검사와 검사기 테스트를 실행함
   - 돌리는 때: main에 push할 때, PR마다
 
 ## 검색
@@ -233,7 +233,7 @@ python3 tools/search.py --eval tests/search-queries.tsv --min-top1 22 --min-top3
   - 2026-12-17(관찰 18쪽)에는 `bigram`의 1위가 24였음. 관찰 페이지가 하나 늘며 1위 하나가 3위 안으로 내려감
 - `trigram`은 세 글자보다 짧은 낱말을 찾지 못해 뚜렷이 나쁨
   - 나머지 셋은 이 크기에서 갈리지 않음
-- `bigram`을 기본으로 둔 것은 수치가 아니라 테스트로 확인한 차이 때문임
+- `bigram`을 기본으로 둔 것은 테스트로 확인한 차이 때문임
   - 글에 조사가 붙은 낱말(「규범을」을 「규범」으로)과 붙여 쓴 낱말 안의 두 글자 말(「전문검색색인」을 「색인」으로)을 함께 찾는 방식은 `bigram`뿐임
   - `word`는 둘 다 못 찾고 `stem`은 뒤의 것을 못 찾음
 - 형태소 분석기는 쓰지 않음
@@ -258,7 +258,7 @@ python3 tools/search.py --eval tests/search-queries.tsv --min-top1 22 --min-top3
 
 - software-factory의 `factory.yaml`에 `memory: {dir: <이 저장소>/norms, max_bytes: 8000}`
 - 일감 글에 규범 페이지의 제목이 나오면 그 페이지가 구현 지시에 자료로 들어감
-- 관찰이 아니라 규범만 넣는 이유
+- 규범만 넣는 이유
   - 사람이 고른 짧은 글일 때만 도움이 된다는 조사 결과 때문
 
 ### 실행 기록을 위키로 되돌리기
@@ -268,14 +268,14 @@ python3 tools/search.py --eval tests/search-queries.tsv --min-top1 22 --min-top3
   1. `sh tools/collect-runs.sh norms/runs`가 새 기록을 `raw/`에 들여와 등록하고 검토 요청(PR)을 올림. 병합은 사람이 함
      - 운영 복제본(팩토리가 규범을 읽는 곳)의 브랜치는 바꾸지 않음. `origin/main`에서 임시 작업 트리를 만들어 거기서 들이고 올림
      - `runs/`로 시작하는 들이기 PR이 열려 있으면 아무것도 하지 않음. 병합 전에 다시 들이면 같은 기록이 두 번 원본이 되기 때문
-     - 주기 작업으로 돌림. 예: `0 6 * * * sh ~/factory-projects/wiki/tools/collect-runs.sh ~/factory-projects/wiki/norms/runs >> ~/factory-projects/collect-runs.log 2>&1`
+     - 주기 작업으로 실행함. 예: `0 6 * * * sh ~/factory-projects/wiki/tools/collect-runs.sh ~/factory-projects/wiki/norms/runs >> ~/factory-projects/collect-runs.log 2>&1`
      - 손으로 할 때는 `python3 tools/lint.py --collect-runs norms/runs`로 들인 뒤 커밋함
      - 기록 파일은 실행마다 뒤에 덧붙음
      - 앞서 들여온 기록(`### `로 시작하는 단위)은 빼고 덧붙은 기록만 새 원본이 됨
      - 등록하기 전에 토큰 접두사, 개인 키 머리, `password=` 꼴 같은 비밀값으로 보이는 글자를 찾으면 그 기록 파일은 들여오지 않고 파일과 줄 번호, 패턴 종류만 적고 1로 끝남(`--add-raw`도 같음)
-     - 오탐이면 기록을 고쳐 다시 돌림
+     - 오탐이면 기록을 고쳐 다시 실행함
      - 패턴은 모양만 보므로 그 밖의 비밀값은 여전히 사람이 봄
-  2. `factory scout`가 점검 `python3 tools/lint.py --uncited`를 돌림
+  2. `factory scout`가 점검 `python3 tools/lint.py --uncited`를 실행함
      - 어느 페이지도 근거로 삼지 않은 원본이 있으면 `draft` 일감이 생김
   3. 사람이 그 일감을 `ready`로 올리면 에이전트가 관찰 페이지를 쓰고 검토 요청을 올림
      - 병합은 사람이 함
@@ -338,11 +338,11 @@ python3 tools/search.py --eval tests/search-queries.tsv --min-top1 22 --min-top3
   - 제목을 일감 글에 나올 낱말로 바꾸거나 대체 표시를 하는 것은 사람이 함
 - 이름 목록은 software-factory의 저널(`<프로젝트>/.factory/journal.db`)에 있음
   - 그래서 위키의 작업 폴더, CI, `factory scout`에서는 보이지 않음
-  - 사람이 프로젝트들이 있는 호스트에서 ontology로 목록을 만들어 돌림
+  - 사람이 프로젝트들이 있는 호스트에서 ontology로 목록을 만들어 실행함
 - 기간은 목록을 만드는 쪽이 자르고 `--since-days`는 같은 값으로 줌
-- 목록(`used.txt`)을 만드는 명령은 dj258255/ontology README의 「llm-wiki 규범 점검의 입력」 절에 있음
+- 목록(`used.txt`)을 만드는 명령은 ontology README의 「llm-wiki 규범 점검의 입력」 절에 있음
   - 저널 스키마를 따라 바뀌는 명령이라 이곳에 옮겨 적지 않음
-- 만든 파일을 위키 작업 폴더로 옮겨 돌림
+- 만든 파일을 위키 작업 폴더로 옮겨 실행함
 
 ```sh
 python3 tools/lint.py --unused-norms used.txt --since-days 90
@@ -406,7 +406,7 @@ python3 tools/lint.py --norm-effect effect.tsv
 
 - `--norm-effect`는 이미 돈 실행을 견주는 관찰임
   - 규범이 빠진 실행과 들어간 실행은 일감이 달라서 규범 때문인지 일감 때문인지 가르지 못함
-- software-factory의 `factory replay`는 같은 일감을 두 설정으로 다시 돌림
+- software-factory의 `factory replay`는 같은 일감을 두 설정으로 다시 실행함
   - 규범 하나만 다른 두 폴더를 `memory.dir`로 주면 그 규범의 효과만 남음
   - `replay`는 `memory.dir` 바로 아래의 `.md`만 복사해 씀. 원래 폴더의 실행 기록은 건드리지 않음
 
@@ -444,7 +444,7 @@ factory replay compare -a with -b without results.csv
 
 ## 확인한 것 (2026-12-09)
 
-- 이 저장소의 사본을 대상으로 위 순서를 한 번 돌림
+- 이 저장소의 사본을 대상으로 위 순서를 한 번 실행함
 - 실행 기록 하나를 들여오니 점검이 실패해 draft 일감이 생김
 - `ready`로 올리자 Claude Code가 그 원본에 적힌 것만으로 관찰 페이지와 목차 한 줄을 써서 올림
 - 그 브랜치에서 `lint.py`와 `lint.py --uncited`가 모두 0으로 끝남
