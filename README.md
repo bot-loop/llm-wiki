@@ -188,6 +188,17 @@ python3 -c "import os,glob,unicodedata as u; [os.rename(p, u.normalize('NFC', p)
 - GitHub Actions(`.github/workflows/ci.yml`)가 구조 검사와 검사기 테스트를 실행함
   - 돌리는 때: main에 push할 때, PR마다
 
+## Doc 객체 내보내기
+
+```sh
+python3 tools/export-docs.py > docs.json
+```
+
+- `wiki/`, `norms/`의 페이지를 온톨로지 `Doc` 객체와 `doc_owned_by` 링크로 내보냄. `raw/`는 뺌
+- 머리말의 `canonical: true`가 정본, `owner: 팀-슬러그`가 담당 팀
+  - 지금 구조 검사기는 두 항목을 모르는 항목으로 거부함. 검사기가 받기 전까지 이 저장소의 페이지는 모두 `canonical`이 false이고 담당 팀 링크가 없음
+- 같은 제목의 정본이 둘이거나 읽지 못한 페이지가 있으면 아무것도 내보내지 않고 1로 끝남
+
 ## 검색
 
 ```sh
